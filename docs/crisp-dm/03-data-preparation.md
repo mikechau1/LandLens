@@ -339,20 +339,23 @@ Global seeding in [src/landlens/seed.py](../../src/landlens/seed.py) (`set_seed(
 DataLoader throughput is verified using `src/landlens/data/benchmark.py` and `scripts/benchmark_dataloader.py` against the full local EuroSAT RGB training split (`18,900` tiles) on the local development workstation (NVIDIA GeForce RTX 2070 8 GB, Windows AMD64):
 
 - **Sweep grid:** `num_workers ∈ {0, 2, 4}` × `image_size ∈ {64, 224}` with training augmentation enabled (`hflip`, `vflip`, `rot90`), `batch_size = 64`, `pin_memory = True` (CUDA), and `persistent_workers = True` when `num_workers > 0`.
-- **Warm-up & measurement:** Excludes initial worker-spawn warm-up before timing full-epoch iteration to capture steady-state I/O, JPEG decode, $D_4$ augmentation, optional bilinear resize, normalization, and batch collation throughput (`images/sec` and `ms/batch`).
-- **Acceptance target:** Steady-state DataLoader throughput at the configured `data.num_workers` (`4` in [configs/base.yaml](../../configs/base.yaml)) must reach **≥ 1.5×** the measured ResNet-18 training throughput (forward + backward + AdamW step) at the corresponding `image_size`, ensuring the 36-run ablation sweep is GPU-compute-bound rather than I/O-bound.
+- **Warm-up & measurement:** Discards 1 warm-up batch (capturing Windows `spawn` startup separately as first-batch latency) and times `50` steady-state batches (`3,200` images) to measure steady-state I/O, JPEG decode, $D_4$ augmentation, optional bilinear resize, normalization, and batch collation throughput (`images/sec` and `ms/batch`).
+- **Acceptance target:** Steady-state DataLoader throughput at the configured `data.num_workers` (`4` in [configs/base.yaml](../../configs/base.yaml)) must reach **≥ 1.5×** the measured ResNet-18 training-step reference throughput (forward + backward + SGD step on synthetic batches of size `64`) at the corresponding `image_size`, ensuring the 36-run ablation sweep is GPU-compute-bound rather than I/O-bound.
 
 ### Measured Throughput Results
 
-<!-- [PENDING_M2_07_BENCHMARK] Populate with exact Coder 5 M2-07 benchmark measurements upon Wave 2 merge -->
-| `image_size` | `num_workers` | DataLoader Throughput (img/s) | Batch Latency (ms/batch) | ResNet-18 Train Ref. (img/s) | Headroom Ratio (Loader / Train) | Status (Target ≥ 1.5×) |
-|---:|---:|---:|---:|---:|---:|---|
-| `64` | `0` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` |
-| `64` | `2` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` |
-| `64` | `4` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` |
-| `224` | `0` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` |
-| `224` | `2` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` |
-| `224` | `4` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` | `[PENDING_M2_07_BENCHMARK]` |
+Measured on `cuda` (**NVIDIA GeForce RTX 2070** 8 GB, Windows AMD64) via `uv run python scripts/benchmark_dataloader.py --workers 0 2 4 --image-sizes 64 224 --max-batches 50`:
+
+| `image_size` | `num_workers` | DataLoader Throughput (img/s) | Batch Latency (ms/batch) | First-Batch Latency (s) | ResNet-18 Train Ref. (img/s) | Headroom Ratio (Loader / Train) | Status (Target ≥ 1.5×) |
+|---:|---:|---:|---:|---:|---:|---:|---|
+| `64` | `0` | `915.8` | `69.9` | `0.092` | `3,065.3` | `0.30×` | Below target (single-process I/O bound) |
+| `64` | `2` | `2,436.9` | `26.3` | `10.744` | `3,065.3` | `0.80×` | Below target |
+| `64` | `4` | `5,171.6` | `12.4` | `21.237` | `3,065.3` | `1.69×` | **Pass (≥ 1.5×)** |
+| `224` | `0` | `476.6` | `134.3` | `0.162` | `437.9` | `1.09×` | Below target |
+| `224` | `2` | `775.9` | `82.5` | `9.670` | `437.9` | `1.77×` | **Pass (≥ 1.5×)** |
+| `224` | `4` | `1,387.1` | `46.1` | `19.736` | `437.9` | `3.17×` | **Pass (≥ 1.5×)** |
+
+**Conclusion:** With the default `data.num_workers = 4`, the loader achieves **1.69×** headroom at native `64×64` (`5,171.6 img/s` vs. `3,065.3 img/s`) and **3.17×** headroom at `224×224` (`1,387.1 img/s` vs. `437.9 img/s`), confirming that data loading will not bottleneck GPU training at either candidate input resolution. The ~20 s one-time Windows `spawn` startup cost at `num_workers = 4` is amortized across all epochs by `persistent_workers = True`.
 
 ---
 

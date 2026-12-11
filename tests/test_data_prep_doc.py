@@ -44,6 +44,9 @@ def test_data_prep_doc_exists_utf8_lf_and_sections() -> None:
     assert b"\r" not in raw_bytes, "03-data-preparation.md must use LF line endings only"
     text = raw_bytes.decode("utf-8")
     assert text.endswith("\n"), "03-data-preparation.md must end with a trailing newline"
+    assert "[PENDING_M2_07_BENCHMARK]" not in text, (
+        "03-data-preparation.md must not retain pending benchmark placeholders"
+    )
 
     positions = [text.find(heading) for heading in _EXPECTED_SECTIONS]
     for heading, pos in zip(_EXPECTED_SECTIONS, positions, strict=True):
