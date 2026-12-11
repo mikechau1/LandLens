@@ -47,10 +47,12 @@ def test_create_splits_write_and_check_pass(
     out = capsys.readouterr().out
     assert "Manifest SHA256:" in out
     assert "train=42, val=9, test=9" in out
+    assert "Train subsets:   10%=3, 50%=21, 100%=42" in out
     assert out_file.exists()
 
     loaded = load_split_spec(out_file)
     assert loaded.num_samples == 60
+    assert list(loaded.subsets.keys()) == [10, 50]
 
     check_code = mod.main(["--data-root", str(tmp_path), "--out", str(out_file), "--check"])
     assert check_code == 0
@@ -110,4 +112,44 @@ def test_create_splits_missing_data_or_missing_check_file_exits_2(
         ]
     )
     assert code_bad_ratios == 2
+    assert "SplitError" in capsys.readouterr().err
+
+
+def test_create_splits_custom_percents(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    img_dir = _make_dataset(tmp_path)
+    out_file = tmp_path / "custom_percents.json"
+    mod = _load_create_splits_module()
+
+    code = mod.main(
+        [
+            "--image-dir",
+            str(img_dir),
+            "--percents",
+            "25",
+            "100",
+            "--out",
+            str(out_file),
+        ]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "25%=" in out
+    loaded = load_split_spec(out_file)
+    assert list(loaded.subsets.keys()) == [25]
+
+    bad_code = mod.main(
+        [
+            "--image-dir",
+            str(img_dir),
+            "--percents",
+            "0",
+            "50",
+            "--out",
+            str(out_file),
+        ]
+    )
+    assert bad_code == 2
     assert "SplitError" in capsys.readouterr().err

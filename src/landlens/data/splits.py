@@ -1,4 +1,4 @@
-"""Deterministic, torch-free stratified dataset splits and manifest verification."""
+"""Deterministic, torch-free stratified dataset splits, nested training subsets, and manifest verification."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from typing import Any, Literal
 
 from landlens._validation import check_seed
 from landlens.config import DataConfig
+from landlens.naming import fraction_to_percent
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_SPLIT_FILENAME = "eurosat_70_15_15.json"
@@ -47,6 +48,7 @@ def resolve_default_split_path() -> Path:
 
 
 SPLIT_NAMES: tuple[str, ...] = ("train", "val", "test")
+DEFAULT_SUBSET_PERCENTS: tuple[int, ...] = (10, 50, 100)
 SCHEMA_VERSION = 1
 METHOD = "sha256-rank-v1"
 POLICY_TEXT = (
@@ -273,6 +275,76 @@ def stratified_split(
     return {name: tuple(sorted(split_buckets[name])) for name in SPLIT_NAMES}
 
 
+def subset_count(n: int, percent: int) -> int:
+    """Return exact round-half-up sample count for ``percent``% of ``n`` (at least 1)."""
+    if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+        raise SplitError(f"n must be an int >= 1, got {n!r}")
+    if isinstance(percent, bool) or not isinstance(percent, int) or not 1 <= percent <= 100:
+        raise SplitError(f"percent must be an int in [1, 100], got {percent!r}")
+    return max(1, int(Fraction(n * percent, 100) + Fraction(1, 2)))
+
+
+def nested_subsets(
+    manifest: Manifest,
+    train: Sequence[int],
+    percents: Sequence[int] = DEFAULT_SUBSET_PERCENTS,
+    seed: int = 42,
+) -> dict[int, tuple[int, ...]]:
+    """Build strictly nested, class-stratified training subsets from ``train``.
+
+    Per-class indices are ranked by an independent ``"subset"`` SHA-256 stream and sliced
+    as prefixes, guaranteeing ``subset(p1) ⊆ subset(p2) ⊆ train`` for ``p1 < p2``.
+    ``100`` is omitted from the returned mapping because it equals full ``train``.
+    """
+    _check_seed_or_raise(seed, "seed")
+    if len(manifest) == 0 or not manifest.classes:
+        raise SplitError("manifest must be non-empty")
+    if len(manifest.paths) != len(manifest.labels):
+        raise SplitError("manifest paths and labels must have equal length")
+
+    if not percents:
+        raise SplitError("percents must be non-empty")
+    validated_percents: list[int] = []
+    seen_percents: set[int] = set()
+    for pct in percents:
+        if isinstance(pct, bool) or not isinstance(pct, int) or not 1 <= pct <= 100:
+            raise SplitError(f"Each percent must be an int in [1, 100], got {pct!r}")
+        if pct in seen_percents:
+            raise SplitError(f"Duplicate percent {pct} in percents")
+        seen_percents.add(pct)
+        validated_percents.append(pct)
+
+    by_class: list[list[int]] = [[] for _ in range(len(manifest.classes))]
+    seen_train: set[int] = set()
+    for idx in train:
+        if isinstance(idx, bool) or not isinstance(idx, int) or not 0 <= idx < len(manifest):
+            raise SplitError(f"train contains invalid manifest index {idx!r}")
+        if idx in seen_train:
+            raise SplitError(f"train contains duplicate index {idx}")
+        seen_train.add(idx)
+        by_class[manifest.labels[idx]].append(idx)
+
+    for cls_idx, cls_train in enumerate(by_class):
+        if not cls_train:
+            raise SplitError(f"train split has 0 samples for class {manifest.classes[cls_idx]!r}")
+
+    ranked_by_class = [
+        sorted(cls_train, key=lambda i: _rank_key(manifest.paths[i], seed, "subset"))
+        for cls_train in by_class
+    ]
+
+    result: dict[int, tuple[int, ...]] = {}
+    for pct in sorted(validated_percents):
+        if pct == 100:
+            continue
+        chosen: list[int] = []
+        for ranked in ranked_by_class:
+            k = subset_count(len(ranked), pct)
+            chosen.extend(ranked[:k])
+        result[pct] = tuple(sorted(chosen))
+    return result
+
+
 def _check_strictly_increasing_indices(
     seq: object,
     num_samples: int,
@@ -298,7 +370,7 @@ def _check_strictly_increasing_indices(
 
 @dataclass(frozen=True)
 class SplitSpec:
-    """Validated dataset split specification persisted as canonical JSON."""
+    """Validated dataset split and nested subset specification persisted as canonical JSON."""
 
     dataset: str
     split_seed: int
@@ -308,6 +380,7 @@ class SplitSpec:
     manifest_sha256: str
     num_samples: int
     splits: Mapping[str, tuple[int, ...]]
+    subsets: Mapping[int, tuple[int, ...]]
     policy: str = POLICY_TEXT
 
     def label_of(self, index: int) -> int:
@@ -326,6 +399,22 @@ class SplitSpec:
         if split not in self.splits:
             raise SplitError(f"Unknown split {split!r}; expected one of {SPLIT_NAMES}")
         return self.splits[split]
+
+    def train_subset(self, train_fraction: float) -> tuple[int, ...]:
+        """Return the sorted training indices for ``train_fraction`` (e.g. 0.1, 0.5, 1.0)."""
+        try:
+            pct = fraction_to_percent(train_fraction)
+        except ValueError as exc:
+            raise SplitError(str(exc)) from exc
+        if pct == 100:
+            return self.splits["train"]
+        if pct not in self.subsets:
+            available = sorted((*self.subsets.keys(), 100))
+            raise SplitError(
+                f"No training subset for {pct}% (train_fraction={train_fraction!r}); "
+                f"available percents: {available}"
+            )
+        return self.subsets[pct]
 
     def check_config(self, data_cfg: DataConfig) -> None:
         """Verify that this split matches ``data_cfg`` (dataset, seed, and ratios)."""
@@ -372,7 +461,7 @@ class SplitSpec:
         return hashlib.sha256(payload).hexdigest()
 
     def validate(self) -> None:
-        """Validate all structural, stratification, and disjointness invariants."""
+        """Validate all structural, stratification, disjointness, and subset-nesting invariants."""
         if not isinstance(self.dataset, str) or not self.dataset.strip():
             raise SplitError(f"dataset must be a non-empty string, got {self.dataset!r}")
         _check_seed_or_raise(self.split_seed, "split_seed")
@@ -461,16 +550,64 @@ class SplitSpec:
                     f"{actual}, expected {expected}"
                 )
 
+        if not isinstance(self.subsets, Mapping):
+            raise SplitError(f"subsets must be a mapping, got {type(self.subsets).__name__}")
+
+        for pct in self.subsets:
+            if isinstance(pct, bool) or not isinstance(pct, int) or not 1 <= pct <= 99:
+                raise SplitError(
+                    f"subsets keys must be ints in [1, 99] (100 is implicit as train), got {pct!r}"
+                )
+
+        train_set = set(checked_splits["train"])
+        train_class_counts = per_split_counts["train"]
+        prev_set: set[int] | None = None
+        prev_pct: int | None = None
+
+        for pct in sorted(self.subsets.keys()):
+            sub_idxs = _check_strictly_increasing_indices(
+                self.subsets[pct], self.num_samples, f"subsets[{pct}]"
+            )
+            cur_set = set(sub_idxs)
+            outside_train = cur_set - train_set
+            if outside_train:
+                raise SplitError(
+                    f"subsets[{pct}] contains {len(outside_train)} index(es) not in train "
+                    f"(first: {min(outside_train)})"
+                )
+
+            sub_counts = [0] * len(self.classes)
+            for idx in sub_idxs:
+                sub_counts[bisect.bisect_right(ends, idx)] += 1
+            for cls_idx, cls_train_total in enumerate(train_class_counts):
+                expected_sub = subset_count(cls_train_total, pct)
+                if sub_counts[cls_idx] != expected_sub:
+                    raise SplitError(
+                        f"subsets[{pct}] class {self.classes[cls_idx]!r} has {sub_counts[cls_idx]} "
+                        f"sample(s), expected {expected_sub}"
+                    )
+
+            if prev_set is not None and not prev_set.issubset(cur_set):
+                missing_nested = prev_set - cur_set
+                raise SplitError(
+                    f"subsets[{prev_pct}] is not nested inside subsets[{pct}] "
+                    f"({len(missing_nested)} index(es) missing, first: {min(missing_nested)})"
+                )
+            prev_set = cur_set
+            prev_pct = pct
+
 
 def build_split_spec(
     manifest: Manifest,
     *,
     ratios: tuple[float, float, float] = (0.70, 0.15, 0.15),
     seed: int = 42,
+    percents: Sequence[int] = DEFAULT_SUBSET_PERCENTS,
     dataset: str = "eurosat_rgb",
 ) -> SplitSpec:
-    """Build and validate a ``SplitSpec`` from ``manifest``."""
+    """Build and validate a ``SplitSpec`` (splits + nested training subsets) from ``manifest``."""
     splits = stratified_split(manifest, ratios=ratios, seed=seed)
+    subsets = nested_subsets(manifest, splits["train"], percents=percents, seed=seed)
     spec = SplitSpec(
         dataset=dataset,
         split_seed=seed,
@@ -480,6 +617,7 @@ def build_split_spec(
         manifest_sha256=manifest.sha256,
         num_samples=len(manifest),
         splits=MappingProxyType(splits),
+        subsets=MappingProxyType(subsets),
     )
     spec.validate()
     return spec
@@ -512,9 +650,23 @@ def dumps_split_spec(spec: SplitSpec) -> str:
         f'  "policy": {json.dumps(spec.policy, ensure_ascii=False)},',
         '  "splits": {',
         splits_lines,
-        "  }",
-        "}",
+        "  },",
     ]
+    if spec.subsets:
+        subsets_lines = ",\n".join(
+            f"    {json.dumps(str(pct))}: {_compact_json_array(spec.subsets[pct])}"
+            for pct in sorted(spec.subsets.keys())
+        )
+        lines.extend(
+            [
+                '  "subsets": {',
+                subsets_lines,
+                "  }",
+            ]
+        )
+    else:
+        lines.append('  "subsets": {}')
+    lines.append("}")
     return "\n".join(lines) + "\n"
 
 
@@ -584,6 +736,24 @@ def load_split_spec(path: str | Path | None = None) -> SplitSpec:
             raise SplitError(f"splits[{key!r}] must be a list, got {type(val).__name__}")
         splits[key] = tuple(val)
 
+    raw_subsets = _require_field(data, "subsets")
+    if not isinstance(raw_subsets, dict):
+        raise SplitError(f"subsets must be a JSON object, got {type(raw_subsets).__name__}")
+    subsets: dict[int, tuple[int, ...]] = {}
+    for key, val in raw_subsets.items():
+        if (
+            not isinstance(key, str)
+            or not key.isascii()
+            or not key.isdigit()
+            or str(int(key)) != key
+        ):
+            raise SplitError(
+                f"subsets key {key!r} must be a canonical decimal integer string (e.g. '10')"
+            )
+        if not isinstance(val, list):
+            raise SplitError(f"subsets[{key!r}] must be a list, got {type(val).__name__}")
+        subsets[int(key)] = tuple(val)
+
     spec = SplitSpec(
         dataset=_require_field(data, "dataset"),
         split_seed=_require_field(data, "split_seed"),
@@ -593,6 +763,7 @@ def load_split_spec(path: str | Path | None = None) -> SplitSpec:
         manifest_sha256=_require_field(data, "manifest_sha256"),
         num_samples=_require_field(data, "num_samples"),
         splits=MappingProxyType(splits),
+        subsets=MappingProxyType(subsets),
         policy=_require_field(data, "policy"),
     )
     spec.validate()

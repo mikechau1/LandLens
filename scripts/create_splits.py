@@ -1,4 +1,4 @@
-"""Generate or verify the deterministic stratified train/val/test split file."""
+"""Generate or verify the deterministic stratified train/val/test split and nested subsets."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from pathlib import Path
 from landlens.config import Config
 from landlens.data.splits import (
     DEFAULT_SPLIT_PATH,
+    DEFAULT_SUBSET_PERCENTS,
     SPLIT_NAMES,
     SplitError,
     SplitSpec,
@@ -25,8 +26,8 @@ def build_parser() -> argparse.ArgumentParser:
     cfg = Config()
     parser = argparse.ArgumentParser(
         description=(
-            "Generate or verify the deterministic stratified train/val/test split JSON "
-            "for LandLens."
+            "Generate or verify the deterministic stratified train/val/test split and "
+            "nested training subsets JSON for LandLens."
         )
     )
     parser.add_argument(
@@ -54,6 +55,17 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Train/val/test ratios summing to 1 (default: {list(cfg.data.split_ratios)}).",
     )
     parser.add_argument(
+        "--percents",
+        type=int,
+        nargs="+",
+        default=list(DEFAULT_SUBSET_PERCENTS),
+        metavar="PCT",
+        help=(
+            "Nested training subset percentages in [1, 100] "
+            f"(default: {list(DEFAULT_SUBSET_PERCENTS)})."
+        ),
+    )
+    parser.add_argument(
         "--out",
         default=str(DEFAULT_SPLIT_PATH),
         help=f"Output JSON path (default: {DEFAULT_SPLIT_PATH}).",
@@ -73,18 +85,34 @@ def _print_summary(spec: SplitSpec, out_path: Path, size_bytes: int) -> None:
     sizes = ", ".join(f"{name}={len(spec.splits[name])}" for name in SPLIT_NAMES)
     print(f"Split sizes:     {sizes}")
 
+    subset_pcts = sorted(spec.subsets.keys())
+    subset_parts = [f"{pct}%={len(spec.subsets[pct])}" for pct in subset_pcts]
+    subset_parts.append(f"100%={len(spec.splits['train'])}")
+    print(f"Train subsets:   {', '.join(subset_parts)}")
+
     per_split_counts: dict[str, list[int]] = {name: [0] * len(spec.classes) for name in SPLIT_NAMES}
     for name in SPLIT_NAMES:
         for idx in spec.splits[name]:
             per_split_counts[name][spec.label_of(idx)] += 1
 
-    print("Per-class counts (total / train / val / test):")
+    per_subset_counts: dict[int, list[int]] = {pct: [0] * len(spec.classes) for pct in subset_pcts}
+    for pct in subset_pcts:
+        for idx in spec.subsets[pct]:
+            per_subset_counts[pct][spec.label_of(idx)] += 1
+
+    subset_header = " / ".join(f"{pct}%" for pct in subset_pcts)
+    header_suffix = f" | subsets: {subset_header}" if subset_pcts else ""
+    print(f"Per-class counts (total / train / val / test{header_suffix}):")
     for cls_idx, cls_name in enumerate(spec.classes):
         total = spec.class_counts[cls_idx]
         tr = per_split_counts["train"][cls_idx]
         va = per_split_counts["val"][cls_idx]
         te = per_split_counts["test"][cls_idx]
-        print(f"  {cls_name:<22s} {total:5d}  ({tr:4d} / {va:3d} / {te:3d})")
+        sub_str = ""
+        if subset_pcts:
+            vals = " / ".join(f"{per_subset_counts[pct][cls_idx]:4d}" for pct in subset_pcts)
+            sub_str = f" | {vals}"
+        print(f"  {cls_name:<22s} {total:5d}  ({tr:4d} / {va:3d} / {te:3d}){sub_str}")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -96,7 +124,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         manifest = scan_manifest(image_dir)
-        spec = build_split_spec(manifest, ratios=ratios, seed=args.seed)
+        spec = build_split_spec(
+            manifest,
+            ratios=ratios,
+            seed=args.seed,
+            percents=args.percents,
+        )
         rendered = dumps_split_spec(spec)
     except SplitError as exc:
         print(f"SplitError: {exc}", file=sys.stderr)

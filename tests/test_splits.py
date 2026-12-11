@@ -293,7 +293,15 @@ def test_save_load_dumps_byte_identical_and_lf_only(tmp_path: Path) -> None:
 
     # Every integer array is on a single line
     text = raw_bytes.decode("utf-8")
-    for key in ('"train": [', '"val": [', '"test": [', '"class_counts": [', '"ratios": ['):
+    for key in (
+        '"train": [',
+        '"val": [',
+        '"test": [',
+        '"10": [',
+        '"50": [',
+        '"class_counts": [',
+        '"ratios": [',
+    ):
         matching_lines = [line for line in text.splitlines() if key in line]
         assert len(matching_lines) == 1
         assert matching_lines[0].rstrip(",").endswith("]")
