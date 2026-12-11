@@ -199,9 +199,10 @@ def test_resolve_normalization_and_build_transforms(tmp_path: Path) -> None:
     }
 
     # train_stats mode
-    stats_file = _write_dummy_stats(tmp_path / "train_stats.json", manifest_sha256="sha-ok")
+    fake_sha = "a" * 64
+    stats_file = _write_dummy_stats(tmp_path / "train_stats.json", manifest_sha256=fake_sha)
     ts_cfg = DataConfig(normalization="train_stats")
-    norm_ts = resolve_normalization(ts_cfg, stats_file, expected_manifest_sha256="sha-ok")
+    norm_ts = resolve_normalization(ts_cfg, stats_file, expected_manifest_sha256=fake_sha)
     assert norm_ts.source == "train_stats"
     assert len(norm_ts.mean) == 3
     assert len(norm_ts.std) == 3
@@ -221,7 +222,7 @@ def test_resolve_normalization_and_build_transforms(tmp_path: Path) -> None:
 
     # build_transforms end-to-end
     cfg = Config().with_overrides("data.normalization=train_stats", "data.image_size=64")
-    train_tf, eval_tf = build_transforms(cfg, stats_file, expected_manifest_sha256="sha-ok")
+    train_tf, eval_tf = build_transforms(cfg, stats_file, expected_manifest_sha256=fake_sha)
     pil_img = Image.fromarray(_asymmetric_rgb_uint8(64), mode="RGB")
     assert tuple(train_tf(pil_img).shape) == (3, 64, 64)
     assert tuple(eval_tf(pil_img).shape) == (3, 64, 64)
@@ -245,5 +246,29 @@ def test_random_rot90_picklable_and_exact(monkeypatch: pytest.MonkeyPatch) -> No
         out_tensor = unpickled(tensor)
         out_tv = unpickled(tv_img)
         expected = tensor if k == 0 else torch.rot90(tensor, k, dims=(-2, -1))
+        assert type(out_tensor) is torch.Tensor
+        assert isinstance(out_tv, tv_tensors.Image)
         assert torch.equal(out_tensor, expected)
         assert torch.equal(out_tv, expected)
+
+
+def test_d4_exact_two_to_one_uniformity_over_16_combinations() -> None:
+    """All 16 (hflip, vflip, rot90) combinations map exactly 2-to-1 onto the 8 D4 symmetries."""
+    from collections import Counter
+
+    arr = _asymmetric_rgb_uint8(6)
+    base = torch.from_numpy(arr).permute(2, 0, 1)
+    counts: Counter[bytes] = Counter()
+    for do_h in (False, True):
+        for do_v in (False, True):
+            for k in range(4):
+                x = base
+                if do_h:
+                    x = x.flip(-1)
+                if do_v:
+                    x = x.flip(-2)
+                if k:
+                    x = torch.rot90(x, k, dims=(-2, -1))
+                counts[x.contiguous().numpy().tobytes()] += 1
+    assert len(counts) == 8
+    assert set(counts.values()) == {2}

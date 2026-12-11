@@ -38,6 +38,7 @@ packages = ["src/landlens"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "splits/eurosat_70_15_15.json" = "landlens/data/_bundled/eurosat_70_15_15.json"
+"splits/eurosat_train_stats.json" = "landlens/data/_bundled/eurosat_train_stats.json"
 
 # ---------------------------------------------------------------- uv
 [tool.uv]

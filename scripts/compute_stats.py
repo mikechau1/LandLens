@@ -1,23 +1,27 @@
 """Compute or verify exact EuroSAT training-split RGB normalization statistics."""
 
 import argparse
-import math
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
 
 from landlens.config import Config
+from landlens.data.splits import (
+    DEFAULT_SPLIT_PATH,
+    SplitError,
+    default_image_dir,
+    load_split_spec,
+    scan_manifest,
+)
 from landlens.data.stats import (
+    DEFAULT_STATS_PATH,
     REPO_ROOT,
     StatsError,
     compute_train_stats,
+    dumps_stats,
     load_stats,
     save_stats,
 )
-
-DEFAULT_SPLITS_ARG = "splits/eurosat_70_15_15.json"
-DEFAULT_OUT_ARG = "splits/eurosat_train_stats.json"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -36,18 +40,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--splits",
-        default=DEFAULT_SPLITS_ARG,
+        default=str(DEFAULT_SPLIT_PATH),
         help="Path to the committed split specification JSON.",
     )
     parser.add_argument(
         "--out",
-        default=DEFAULT_OUT_ARG,
+        default=str(DEFAULT_STATS_PATH),
         help="Path to write (or --check against) the training-split statistics JSON.",
     )
     parser.add_argument(
         "--check",
         action="store_true",
-        help="Recompute stats and compare mean/std against --out (exit 0 match, 1 drift, 2 error).",
+        help=(
+            "Recompute stats and verify canonical provenance and exact moments against --out "
+            "(exit 0 match, 1 drift, 2 error)."
+        ),
     )
     return parser
 
@@ -58,28 +65,13 @@ def _format_split_file(splits_arg: str) -> str:
         try:
             return path.resolve().relative_to(REPO_ROOT).as_posix()
         except ValueError:
-            return path.as_posix()
+            return path.name
     return path.as_posix()
-
-
-def _verify_manifest_against_spec(spec: Any, manifest: Any) -> None:
-    verify_fn = getattr(spec, "verify_manifest", None)
-    if callable(verify_fn):
-        verify_fn(manifest)
-        return
-    spec_sha = getattr(spec, "manifest_sha256", None)
-    manifest_sha = getattr(manifest, "sha256", getattr(manifest, "manifest_sha256", None))
-    if spec_sha is not None and manifest_sha is not None and spec_sha != manifest_sha:
-        raise StatsError(
-            f"manifest sha256 mismatch: split spec expects {spec_sha!r}, got {manifest_sha!r}"
-        )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        from landlens.data.splits import default_image_dir, load_split_spec, scan_manifest
-
         image_dir = (
             Path(args.image_dir)
             if args.image_dir is not None
@@ -87,43 +79,40 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         manifest = scan_manifest(image_dir)
         spec = load_split_spec(args.splits)
-        _verify_manifest_against_spec(spec, manifest)
-
         computed = compute_train_stats(
             spec,
             manifest,
             image_dir,
             split_file=_format_split_file(args.splits),
         )
-    except Exception as exc:
+    except (SplitError, StatsError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
 
     if args.check:
+        out_path = Path(args.out)
         try:
-            existing = load_stats(args.out)
-        except StatsError as exc:
+            existing = load_stats(out_path)
+            existing_bytes = out_path.read_bytes()
+        except (StatsError, OSError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             return 2
 
-        mean_matches = all(
-            math.isclose(a, b, rel_tol=1e-9)
-            for a, b in zip(computed.mean, existing.mean, strict=True)
-        )
-        std_matches = all(
-            math.isclose(a, b, rel_tol=1e-9)
-            for a, b in zip(computed.std, existing.std, strict=True)
-        )
-        if not (mean_matches and std_matches):
+        expected_bytes = dumps_stats(computed).encode("utf-8")
+        if existing_bytes != expected_bytes:
             print(
-                f"Stats drift detected against {args.out}:\n"
-                f"  existing mean={existing.mean}, std={existing.std}\n"
-                f"  computed mean={computed.mean}, std={computed.std}",
+                f"Stats drift detected against {out_path}:\n"
+                f"  existing seed={existing.split_seed}, manifest={existing.manifest_sha256}, "
+                f"train_indices={existing.train_indices_sha256}, "
+                f"sum={existing.sums}, sum_sq={existing.sums_sq}\n"
+                f"  computed seed={computed.split_seed}, manifest={computed.manifest_sha256}, "
+                f"train_indices={computed.train_indices_sha256}, "
+                f"sum={computed.sums}, sum_sq={computed.sums_sq}",
                 file=sys.stderr,
             )
             return 1
 
-        print(f"OK: {args.out} matches recomputed train stats ({computed.num_images} images).")
+        print(f"OK: {out_path} matches recomputed train stats ({computed.num_images} images).")
         return 0
 
     try:

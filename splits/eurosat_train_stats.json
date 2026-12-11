@@ -5,6 +5,7 @@
   "split_file": "splits/eurosat_70_15_15.json",
   "split_seed": 42,
   "manifest_sha256": "11952afe4100bd10be7ca5b25bb7dabff15106ec2d41b59100000d6c112befb2",
+  "train_indices_sha256": "7d2109f864650cef7bc134e41cf2ba90694cb1ac3f585fc5f03e754d96b532dd",
   "num_images": 18900,
   "image_size": 64,
   "pixels_per_channel": 77414400,

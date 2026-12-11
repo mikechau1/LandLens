@@ -5,10 +5,11 @@ from pathlib import Path
 from typing import Any, Literal
 
 import torch
+from torchvision import tv_tensors
 from torchvision.transforms import v2
 
 from landlens.config import AugmentationConfig, Config, DataConfig
-from landlens.data.stats import DEFAULT_STATS_PATH, load_stats
+from landlens.data.stats import load_stats, resolve_default_stats_path
 
 IMAGENET_MEAN: tuple[float, float, float] = (0.485, 0.456, 0.406)
 IMAGENET_STD: tuple[float, float, float] = (0.229, 0.224, 0.225)
@@ -37,6 +38,9 @@ def resolve_normalization(
     stats_path: str | Path | None = None,
     *,
     expected_manifest_sha256: str | None = None,
+    expected_train_indices_sha256: str | None = None,
+    expected_split_seed: int | None = None,
+    expected_num_images: int | None = None,
 ) -> NormalizationStats:
     """Resolve channel normalization statistics from ``data_cfg.normalization``."""
     if data_cfg.normalization == "imagenet":
@@ -46,10 +50,13 @@ def resolve_normalization(
             source="imagenet",
         )
     if data_cfg.normalization == "train_stats":
-        resolved_path = DEFAULT_STATS_PATH if stats_path is None else Path(stats_path)
+        resolved_path = resolve_default_stats_path() if stats_path is None else Path(stats_path)
         stats = load_stats(
             resolved_path,
             expected_manifest_sha256=expected_manifest_sha256,
+            expected_train_indices_sha256=expected_train_indices_sha256,
+            expected_split_seed=expected_split_seed,
+            expected_num_images=expected_num_images,
         )
         return NormalizationStats(
             mean=stats.mean,
@@ -66,7 +73,10 @@ class RandomRot90(torch.nn.Module):
         k = int(torch.randint(0, 4, (1,)).item())
         if k == 0:
             return img
-        return torch.rot90(img, k, dims=(-2, -1))
+        rotated = torch.rot90(img, k, dims=(-2, -1))
+        if isinstance(img, tv_tensors.TVTensor):
+            return tv_tensors.wrap(rotated, like=img)
+        return rotated
 
 
 def build_train_transform(
@@ -120,12 +130,18 @@ def build_transforms(
     stats_path: str | Path | None = None,
     *,
     expected_manifest_sha256: str | None = None,
+    expected_train_indices_sha256: str | None = None,
+    expected_split_seed: int | None = None,
+    expected_num_images: int | None = None,
 ) -> tuple[v2.Compose, v2.Compose]:
     """Resolve normalization and build ``(train_transform, eval_transform)`` from ``cfg``."""
     norm = resolve_normalization(
         cfg.data,
         stats_path,
         expected_manifest_sha256=expected_manifest_sha256,
+        expected_train_indices_sha256=expected_train_indices_sha256,
+        expected_split_seed=expected_split_seed,
+        expected_num_images=expected_num_images,
     )
     return (
         build_train_transform(cfg.data, cfg.augmentation, norm),

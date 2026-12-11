@@ -73,9 +73,10 @@ def test_compute_train_stats_zero_leakage(tmp_path: Path) -> None:
     _save_png(tmp_path / relpaths[3], np.full((8, 8, 3), 255, dtype=np.uint8))
 
     split_map = {"train": [0, 1], "val": [2], "test": [3]}
+    fake_sha = "a" * 64
     spec = SimpleNamespace(
         indices=lambda split: split_map[split],
-        manifest_sha256="abc123",
+        manifest_sha256=fake_sha,
         split_seed=42,
         dataset="eurosat_rgb",
     )
@@ -100,9 +101,24 @@ def test_compute_train_stats_zero_leakage(tmp_path: Path) -> None:
     assert stats.num_images == 2
     assert stats.mean == (0.0, 0.0, 0.0)
     assert stats.std == (0.0, 0.0, 0.0)
-    assert stats.manifest_sha256 == "abc123"
+    assert stats.manifest_sha256 == fake_sha
+    assert stats.train_indices_sha256 is not None
+    assert len(stats.train_indices_sha256) == 64
     assert stats.split_seed == 42
     assert stats.dataset == "eurosat_rgb"
+
+    # Mismatched manifest triggers zero loader calls
+    opened.clear()
+    bad_spec = SimpleNamespace(
+        indices=lambda split: split_map[split],
+        manifest_sha256=fake_sha,
+        split_seed=42,
+        dataset="eurosat_rgb",
+        verify_manifest=lambda _m: (_ for _ in ()).throw(ValueError("manifest mismatch")),
+    )
+    with pytest.raises(StatsError, match="manifest verification failed"):
+        compute_train_stats(bad_spec, manifest, tmp_path, loader=spy_loader, expected_size=8)
+    assert opened == []
 
 
 def test_compute_stats_from_paths_real_images(tmp_path: Path) -> None:
@@ -112,17 +128,18 @@ def test_compute_stats_from_paths_real_images(tmp_path: Path) -> None:
     _save_png(tmp_path / "a.png", arr0)
     _save_png(tmp_path / "b.png", arr1)
 
+    sha = "b" * 64
     stats = compute_stats_from_paths(
         tmp_path,
         ["a.png", "b.png"],
         expected_size=8,
-        manifest_sha256="deadbeef",
+        manifest_sha256=sha,
         split_seed=7,
     )
     ref = accumulate_channel_stats([arr0, arr1], image_size=8)
     assert stats.sums == ref.sums
     assert stats.sums_sq == ref.sums_sq
-    assert stats.manifest_sha256 == "deadbeef"
+    assert stats.manifest_sha256 == sha
     assert stats.split_seed == 7
 
 
@@ -130,13 +147,16 @@ def test_save_load_round_trip_and_lf_newlines(tmp_path: Path) -> None:
     rng = np.random.default_rng(7)
     imgs = [rng.integers(0, 256, size=(16, 16, 3), dtype=np.uint8) for _ in range(4)]
     base = accumulate_channel_stats(imgs, image_size=16)
+    sha = "c" * 64
+    tsha = "d" * 64
     stats = ChannelStats(
         num_images=base.num_images,
         pixels_per_channel=base.pixels_per_channel,
         sums=base.sums,
         sums_sq=base.sums_sq,
         image_size=16,
-        manifest_sha256="sha256-test",
+        manifest_sha256=sha,
+        train_indices_sha256=tsha,
         split_seed=42,
         dataset="eurosat_rgb",
         split_file="splits/eurosat_70_15_15.json",
@@ -156,10 +176,17 @@ def test_save_load_round_trip_and_lf_newlines(tmp_path: Path) -> None:
     assert payload["channel_order"] == ["R", "G", "B"]
     assert payload["pixel_scale"] == "uint8 / 255"
     assert payload["ddof"] == 0
+    assert payload["train_indices_sha256"] == tsha
     assert payload["sum"] == list(stats.sums)
     assert payload["sum_sq"] == list(stats.sums_sq)
 
-    reloaded = load_stats(out_path, expected_manifest_sha256="sha256-test")
+    reloaded = load_stats(
+        out_path,
+        expected_manifest_sha256=sha,
+        expected_train_indices_sha256=tsha,
+        expected_split_seed=42,
+        expected_num_images=4,
+    )
     assert reloaded == stats
     assert dumps_stats(reloaded) == raw_bytes.decode("utf-8")
 
@@ -212,6 +239,10 @@ def test_channel_stats_post_init_validation() -> None:
         ChannelStats(1, 2, (10, 0, 0), (40, 0, 0))
     with pytest.raises(StatsError, match="split_seed"):
         ChannelStats(1, 2, (1, 1, 1), (1, 1, 1), split_seed=-1)
+    with pytest.raises(StatsError, match="exceeds uint8 upper bound"):
+        ChannelStats(1, 2, (600, 0, 0), (180000, 0, 0))
+    with pytest.raises(StatsError, match="exceeds uint8 upper bound"):
+        ChannelStats(1, 2, (10, 0, 0), (3000, 0, 0))
 
 
 def _valid_stats_payload() -> dict[str, object]:
@@ -228,7 +259,8 @@ def _valid_stats_payload() -> dict[str, object]:
         sums=stats.sums,
         sums_sq=stats.sums_sq,
         image_size=4,
-        manifest_sha256="expected-sha",
+        manifest_sha256="e" * 64,
+        train_indices_sha256="f" * 64,
         split_seed=42,
     )
     return json.loads(dumps_stats(stats))
@@ -288,18 +320,38 @@ def test_load_stats_validation_errors(tmp_path: Path) -> None:
     with pytest.raises(StatsError, match="must be > 0"):
         load_stats(zero_path)
 
-    # Bad metadata fields
+    # Bad metadata fields & provenance invariants
+    with pytest.raises(StatsError, match="channel_order"):
+        load_stats(
+            write_mutated("bad_order", lambda d: d.__setitem__("channel_order", ["B", "G", "R"]))
+        )
+    with pytest.raises(StatsError, match="pixel_scale"):
+        load_stats(write_mutated("bad_scale", lambda d: d.__setitem__("pixel_scale", "0-255")))
+    with pytest.raises(StatsError, match="ddof"):
+        load_stats(write_mutated("bad_ddof", lambda d: d.__setitem__("ddof", 1)))
+    with pytest.raises(StatsError, match="pixels_per_channel"):
+        load_stats(write_mutated("bad_px", lambda d: d.__setitem__("num_images", 99)))
     with pytest.raises(StatsError, match="manifest_sha256"):
         load_stats(write_mutated("bad_sha_type", lambda d: d.__setitem__("manifest_sha256", 123)))
+    with pytest.raises(StatsError, match="train_indices_sha256"):
+        load_stats(
+            write_mutated("bad_tsha", lambda d: d.__setitem__("train_indices_sha256", "not-hex"))
+        )
     with pytest.raises(StatsError, match="dataset"):
         load_stats(write_mutated("bad_dataset", lambda d: d.__setitem__("dataset", "  ")))
     with pytest.raises(StatsError, match="split_file"):
         load_stats(write_mutated("bad_split_file", lambda d: d.__setitem__("split_file", "")))
 
-    # manifest_sha256 mismatch
+    # Provenance mismatches
     valid_path = write_mutated("valid", lambda _d: None)
     with pytest.raises(StatsError, match="manifest_sha256 mismatch"):
-        load_stats(valid_path, expected_manifest_sha256="other-sha")
+        load_stats(valid_path, expected_manifest_sha256="0" * 64)
+    with pytest.raises(StatsError, match="train_indices_sha256 mismatch"):
+        load_stats(valid_path, expected_train_indices_sha256="0" * 64)
+    with pytest.raises(StatsError, match="split_seed mismatch"):
+        load_stats(valid_path, expected_split_seed=7)
+    with pytest.raises(StatsError, match="num_images mismatch"):
+        load_stats(valid_path, expected_num_images=999)
 
     # split_seed null is allowed
     null_seed_path = write_mutated("null_seed", lambda d: d.__setitem__("split_seed", None))
@@ -324,15 +376,20 @@ def test_stats_module_is_torch_and_splits_free() -> None:
     assert proc.returncode == 0, proc.stderr
 
 
-@pytest.mark.skipif(
-    not DEFAULT_STATS_PATH.exists(),
-    reason="Committed splits/eurosat_train_stats.json not generated yet",
-)
 def test_committed_eurosat_train_stats() -> None:
-    stats = load_stats(DEFAULT_STATS_PATH)
+    from landlens.data.splits import load_split_spec
+
+    assert DEFAULT_STATS_PATH.is_file(), f"Required committed stats missing: {DEFAULT_STATS_PATH}"
+    spec = load_split_spec()
+    stats = load_stats(
+        expected_manifest_sha256=spec.manifest_sha256,
+        expected_train_indices_sha256=spec.train_indices_sha256,
+        expected_split_seed=spec.split_seed,
+        expected_num_images=len(spec.indices("train")),
+    )
     assert stats.dataset == "eurosat_rgb"
     assert stats.image_size == 64
-    assert stats.num_images > 0
+    assert stats.num_images == 18_900
     assert stats.pixels_per_channel == stats.num_images * 64 * 64
     for m, s in zip(stats.mean, stats.std, strict=True):
         assert 0.0 < m < 1.0
