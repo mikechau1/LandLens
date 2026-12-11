@@ -14,13 +14,13 @@
 
 ## 1. Executive Summary
 
-This document specifies the **CRISP-DM Phase 3 (Data Preparation)** pipeline for **LandLens** (milestones M2-04 through M2-08), transforming 27,000 raw 64×64-pixel Sentinel-2 RGB JPEG tiles from **EuroSAT RGB** (Helber et al., 2019) into deterministic, leakage-free, normalized PyTorch mini-batches. Every downstream artifact—the 36-run ablation study, the 6 matched pretraining control runs, validation-only hyperparameter tuning, post-hoc temperature scaling, and the M6 production web application—depends on this contract.
+This document specifies the **CRISP-DM Phase 3 (Data Preparation)** pipeline for **LandLens** (milestones M2-04 through M2-08), transforming 27,000 raw 64×64-pixel Sentinel-2 RGB JPEG tiles from **EuroSAT RGB** (Helber et al., 2019) into deterministic, normalized PyTorch mini-batches with disjoint sample IDs and strict train-only normalization. Every downstream artifact—the 36-run ablation study, the 6 matched pretraining control runs, validation-only hyperparameter tuning, post-hoc temperature scaling, and the M6 production web application—depends on this contract.
 
 Key locked preparation artifacts and guarantees:
 
-- **Canonical Manifest & Fingerprint:** OS-independent Unicode NFC + POSIX `(class_name, filename)` codepoint ordering over `data/eurosat/2750/<Class>/<Class>_<id>.jpg`, cryptographically bound to `manifest_sha256 = 11952afe4100bd10be7ca5b25bb7dabff15106ec2d41b59100000d6c112befb2`.
-- **Stratified 70/15/15 Split & Nested Subsets:** Generated via torch-free `sha256-rank-v1` with `split_seed = 42` and committed in [splits/eurosat_70_15_15.json](../../splits/eurosat_70_15_15.json) (`210.0 KB`), partitioning the dataset into **18,900** train, **4,050** validation, and **4,050** held-out test tiles alongside strictly nested training subsets (**10%** = `1,890`, **50%** = `9,450`, **100%** = `18,900`; `10% ⊂ 50% ⊂ 100%`).
-- **Zero-Leakage Channel Normalization:** Exact integer `uint8` pixel accumulation over the 100% training split only (`18,900` images, `77,414,400` pixels/channel), committed in [splits/eurosat_train_stats.json](../../splits/eurosat_train_stats.json) (`mean = [0.3437, 0.3798, 0.4072]`, `std = [0.2028, 0.1369, 0.1155]`), with `data.normalization: imagenet` exposed for controlled R9 comparison.
+- **Canonical Manifest & Ordered-Path Fingerprint:** OS-independent Unicode NFC + POSIX `(class_name, filename)` codepoint ordering over `data/eurosat/2750/<Class>/<Class>_<id>.jpg`, summarized by `manifest_sha256 = 11952afe4100bd10be7ca5b25bb7dabff15106ec2d41b59100000d6c112befb2` (with per-tile content integrity checked via `manifest.csv` by `scripts/download_data.py --verify-only`).
+- **Stratified 70/15/15 Split & Nested Subsets:** Generated via torch-free `sha256-rank-v1` with `split_seed = 42` and committed in [splits/eurosat_70_15_15.json](../../splits/eurosat_70_15_15.json) (`210.0 KB`), partitioning the dataset into **18,900** train, **4,050** validation, and **4,050** held-out test tiles alongside nested training subsets (**10%** = `1,890`, **50%** = `9,450`, **100%** = `18,900`; verified strict nesting `10% ⊂ 50% ⊂ 100%` on EuroSAT).
+- **Train-Only Channel Normalization Bound to Split Membership:** Exact integer `uint8` pixel accumulation over the 100% training split only (`18,900` images, `77,414,400` pixels/channel), committed in [splits/eurosat_train_stats.json](../../splits/eurosat_train_stats.json) (`mean = [0.3437, 0.3798, 0.4072]`, `std = [0.2028, 0.1369, 0.1155]`, `train_indices_sha256 = 7d2109f864650cef7bc134e41cf2ba90694cb1ac3f585fc5f03e754d96b532dd`), with `data.normalization: imagenet` exposed for controlled R9 comparison.
 - **Domain-Faithful Geometric Augmentation & Deterministic Loading:** Exact $D_4$ dihedral symmetries (`hflip`, `vflip`, `RandomRot90`) on `uint8` training tensors only, deterministic `torchvision.transforms.v2` evaluation transforms, and Windows `spawn`-safe `DataLoader` construction with opt-in `include_test=False` and per-loader RNG isolation.
 
 ---
@@ -58,10 +58,10 @@ flowchart LR
 | **1. Acquisition & Integrity Verification** | [download_data.py](../../scripts/download_data.py), [eurosat.py](../../src/landlens/data/eurosat.py) | Upstream archive (`torchvision`, Zenodo, DFKI, or `--archive`) | `data/eurosat/2750/<Class>/*.jpg` + `data/eurosat/manifest.csv` | JPEG RGB, `64×64` | Verifies 27,000 non-corrupt RGB 64×64 tiles, exact class counts, and `torchvision` sample order parity |
 | **2. Canonical Manifest Scan** | [splits.py](../../src/landlens/data/splits.py) (`scan_manifest`) | `data/eurosat/2750` | `Manifest(classes, paths, labels)` + `manifest_sha256` | UTF-8 NFC POSIX paths | Torch-free; OS-independent Unicode codepoint sort; rejects casefold collisions and extra subdirectories |
 | **3. Stratified Split & Nested Subsets** | [create_splits.py](../../scripts/create_splits.py), [splits.py](../../src/landlens/data/splits.py) | `Manifest`, `split_seed = 42`, `ratios = (0.70, 0.15, 0.15)` | [splits/eurosat_70_15_15.json](../../splits/eurosat_70_15_15.json) (`210.0 KB`) | Canonical JSON (LF) | `sha256-rank-v1` (independent `"split"` and `"subset"` hash streams); immutable held-out test policy |
-| **4. Train-Only Channel Statistics** | [compute_stats.py](../../scripts/compute_stats.py), [stats.py](../../src/landlens/data/stats.py) | `Manifest`, `SplitSpec`, train JPEGs only (`18,900`) | [splits/eurosat_train_stats.json](../../splits/eurosat_train_stats.json) (`723 B`) | `uint8` → exact Python `int` sums → `float64` `mean`/`std` | Opens **only** `splits["train"]` files; zero val/test access; bound to `manifest_sha256` |
-| **5. Dataset Indexing & Decoding** | `src/landlens/data/dataset.py` (`EuroSATDataset`) | `image_dir`, `(relpath, label)` tuples | `(PIL.Image RGB, int)` samples | `RGB`, `64×64` | Context-managed `PIL.Image.open`; top-level picklable class for Windows `spawn` workers |
-| **6. Train / Eval Transforms** | [transforms.py](../../src/landlens/data/transforms.py) (`build_transforms`) | `PIL.Image RGB`, `DataConfig`, `AugmentationConfig`, `NormalizationStats` | Normalized `torch.Tensor` | `float32`, `(3, S, S)` (`S = 64` or `224`) | $D_4$ augmentation strictly on `uint8` train tensors; `build_eval_transform` takes no `AugmentationConfig` |
-| **7. Batching & Worker Scheduling** | `src/landlens/data/loaders.py` (`build_dataloaders`), [seed.py](../../src/landlens/seed.py) | `Config`, `SplitSpec`, `NormalizationStats` | `DataLoaders(train, val, test, ...)` | `float32`, `(B, 3, S, S)` + `int64` `(B,)` | Per-loader `seeded_loader_kwargs(cfg.seed)`; `test=None` unless `include_test=True`; `spawn` workers |
+| **4. Train-Only Channel Statistics** | [compute_stats.py](../../scripts/compute_stats.py), [stats.py](../../src/landlens/data/stats.py) | `Manifest`, `SplitSpec`, train JPEGs only (`18,900`) | [splits/eurosat_train_stats.json](../../splits/eurosat_train_stats.json) (`< 1 KB`) | `uint8` → exact Python `int` sums → `float64` `mean`/`std` | Calls `spec.verify_manifest(manifest)` first; opens **only** `splits["train"]` files; bound to `manifest_sha256`, `train_indices_sha256`, and `split_seed` |
+| **5. Dataset Indexing & Decoding** | [dataset.py](../../src/landlens/data/dataset.py) (`EuroSATDataset`) | `image_dir`, `Sample(relpath, label, disk_relpath)` tuples | `(float32 torch.Tensor, int)` samples (transformed or `[0, 1]` default) | `float32`, `(3, S, S)` | Context-managed `PIL.Image.open`; preserves raw on-disk filenames (`disk_relpath`); top-level picklable class for Windows `spawn` workers |
+| **6. Train / Eval Transforms** | [transforms.py](../../src/landlens/data/transforms.py) (`build_transforms`) | `PIL.Image RGB`, `DataConfig`, `AugmentationConfig`, `NormalizationStats` | Normalized `torch.Tensor` | `float32`, `(3, S, S)` (`S = 64` or `224`) | $D_4$ augmentation strictly on `uint8` train tensors (`RandomRot90` preserves `tv_tensors.Image`); `build_eval_transform` takes no `AugmentationConfig` |
+| **7. Batching & Worker Scheduling** | [loaders.py](../../src/landlens/data/loaders.py) (`build_dataloaders`), [seed.py](../../src/landlens/seed.py) | `Config`, `SplitSpec`, `NormalizationStats` | `DataLoaders(train, val, test, ...)` | `float32`, `(B, 3, S, S)` + `int64` `(B,)` | Per-loader `seeded_loader_kwargs(cfg.seed)`; `test=None` unless `include_test=True`; `spawn` workers; portable `provenance()` |
 
 ---
 
@@ -84,8 +84,8 @@ Class names, human-readable display names, and expected tile counts are version-
 
 To ensure that split indices mean the exact same image across Linux (case-sensitive ext4), macOS (APFS / NFD filenames), and Windows (case-insensitive NTFS, `\` separators), `landlens.data.splits.scan_manifest()` builds a torch-free `Manifest(classes, paths, labels)`:
 
-- **Hidden & OS artifact filtering:** Ignores hidden dotfiles (`.` prefix) and `Thumbs.db`. Rejects unexpected subdirectories inside class folders, empty class folders, and files outside the allowed extension tuple (`(".jpg",)`).
-- **Unicode NFC & POSIX normalization:** Normalizes both class names and filenames via `unicodedata.normalize("NFC", ...)` and constructs relative POSIX paths `"<Class>/<File>.jpg"`.
+- **Hidden & OS artifact filtering:** Ignores hidden dotfiles (`.` prefix), `Thumbs.db`, and files whose suffix is not in the allowed extension tuple (`(".jpg",)`). Rejects unexpected subdirectories inside class folders and empty class folders.
+- **Unicode NFC & POSIX normalization:** Normalizes both class names and filenames via `unicodedata.normalize("NFC", ...)` for canonical sorting, hashing, and portable sample IDs (`Manifest.paths`), while retaining raw on-disk relative filenames (`Manifest.disk_paths`) so decomposed Unicode filenames remain readable on form-sensitive filesystems.
 - **Casefold collision guard:** Rejects any two class folders or relative paths whose `.casefold()` keys collide, preventing silent overwrites or ordering drift across case-sensitive vs. case-insensitive filesystems.
 - **Plain codepoint sort:** Sorts class directories by NFC class name and files within each class by NFC filename (plain Unicode codepoint order `(class_name, filename)`), independent of system locale (`LC_COLLATE`).
 - **Cryptographic manifest binding:** Computes `manifest_sha256 = SHA-256("\n".join(paths) + "\n")` over UTF-8 bytes. For the committed EuroSAT RGB dataset:
@@ -219,15 +219,15 @@ Because stratification enforces exact class balance and even the `10%` pool cont
 
 Channel normalization statistics are computed by [src/landlens/data/stats.py](../../src/landlens/data/stats.py) (completely torch-free and splits-free) via [scripts/compute_stats.py](../../scripts/compute_stats.py):
 
-- **Strict train-only scope:** `compute_train_stats()` opens **only** the `18,900` paths indexed by `spec.indices("train")` after verifying `manifest.sha256 == spec.manifest_sha256`. Validation (`4,050`) and test (`4,050`) files are never touched.
+- **Strict train-only scope & split-membership binding:** `compute_train_stats()` calls `spec.verify_manifest(manifest)` before opening any image, opens **only** the `18,900` paths indexed by `spec.indices("train")`, and records `train_indices_sha256` (the SHA-256 digest of the sorted full training indices). Validation (`4,050`) and test (`4,050`) files are never touched.
 - **Zero floating-point accumulation drift:** Each tile is decoded to a `(64, 64, 3)` `uint8` array via `load_rgb_uint8()`. Per-channel pixel sums $S_{1,c} = \sum_i x_{i,c}$ and sums of squares $S_{2,c} = \sum_i x_{i,c}^2$ are accumulated in exact arbitrary-precision Python `int`s on the native `0..255` integer scale across $N = 18{,}900 \times 64 \times 64 = 77{,}414{,}400$ pixels per channel.
 - **Exact rational derivation (`ddof = 0`):** Final `[0, 1]` statistics are computed via `fractions.Fraction`:
   $$\mu_c = \frac{S_{1,c}}{255\,N}, \qquad \sigma_c = \sqrt{\frac{N\,S_{2,c} - S_{1,c}^2}{(255\,N)^2}}$$
-- **Load-time integrity checks:** `load_stats()` asserts `schema_version == 1`, `computed_on == "train"`, non-negative variance ($N S_{2,c} \ge S_{1,c}^2$), agreement between stored `mean`/`std` and exact sums within `1e-12`, strictly positive `std`, and exact match against `expected_manifest_sha256` when supplied.
+- **Load-time integrity checks:** `load_stats()` asserts `schema_version == 1`, `computed_on == "train"`, `channel_order == ["R", "G", "B"]`, `pixel_scale == "uint8 / 255"`, `ddof == 0`, `pixels_per_channel == num_images * image_size^2`, `uint8` moment bounds ($0 \le S_{1,c} \le 255 N$, $0 \le S_{2,c} \le 255 S_{1,c}$, $N S_{2,c} \ge S_{1,c}^2$), agreement between stored `mean`/`std` and exact sums within `1e-12`, strictly positive `std`, and exact match against `expected_manifest_sha256`, `expected_train_indices_sha256`, `expected_split_seed`, and `expected_num_images` (enforced by `build_datasets()` so an alternate split over the same manifest can never silently reuse seed-42 statistics).
 
 ### Committed EuroSAT Train Statistics vs. ImageNet Statistics
 
-All values below are taken verbatim from [splits/eurosat_train_stats.json](../../splits/eurosat_train_stats.json) (`num_images = 18,900`, `image_size = 64`, `pixels_per_channel = 77,414,400`, `manifest_sha256 = 11952afe4100bd10be7ca5b25bb7dabff15106ec2d41b59100000d6c112befb2`) and `IMAGENET_MEAN` / `IMAGENET_STD` in [src/landlens/data/transforms.py](../../src/landlens/data/transforms.py):
+All values below are taken verbatim from [splits/eurosat_train_stats.json](../../splits/eurosat_train_stats.json) (`num_images = 18,900`, `image_size = 64`, `pixels_per_channel = 77,414,400`, `manifest_sha256 = 11952afe4100bd10be7ca5b25bb7dabff15106ec2d41b59100000d6c112befb2`, `train_indices_sha256 = 7d2109f864650cef7bc134e41cf2ba90694cb1ac3f585fc5f03e754d96b532dd`) and `IMAGENET_MEAN` / `IMAGENET_STD` in [src/landlens/data/transforms.py](../../src/landlens/data/transforms.py):
 
 | Channel | Exact `sum` (`uint8`) | Exact `sum_sq` (`uint8`) | `train_stats` Mean (full / 4 d.p.) | `train_stats` Std (full / 4 d.p.) | `imagenet` Mean | `imagenet` Std |
 |---|---:|---:|---:|---:|---:|---:|
@@ -326,7 +326,7 @@ Global seeding in [src/landlens/seed.py](../../src/landlens/seed.py) (`set_seed(
 
 **What is guaranteed vs. caveated:**
 
-- **Bit-exact reproducibility:** Given an identical `(config, seed, num_workers, PyTorch/OS build)`, dataset indexing, shuffle order, $D_4$ augmentation draws, and CPU batch tensors are bit-for-bit identical across runs (verified in [tests/test_determinism.py](../../tests/test_determinism.py)).
+- **Bit-exact reproducibility:** Given an identical `(config, seed, num_workers, PyTorch/OS build)`, dataset indexing, shuffle order, $D_4$ augmentation draws, and CPU batch tensors are bit-for-bit identical across runs (verified for `build_dataloaders` in [tests/test_loaders.py](../../tests/test_loaders.py) `test_determinism_same_seed_and_spawn_workers` and for core seeding in [tests/test_determinism.py](../../tests/test_determinism.py)). Note: keeping `persistent_workers=True` on both `train` and `val` keeps `2 × num_workers` spawned Python processes resident (~2–4 GB host RAM on Windows at `num_workers = 4`).
 - **Worker-count sensitivity:** Changing `data.num_workers` (e.g., `0` vs. `4`) changes the per-worker RNG stream partitioning and therefore alters the exact augmentation/batch sequence (even though each fixed `num_workers` setting is internally reproducible).
 - **Residual CUDA non-determinism (Risk R6):** Because `warn_only=True` is enabled so ResNet ops lacking deterministic CUDA backward kernels (notably `adaptive_avg_pool2d_backward_cuda`) can still execute, GPU training runs may exhibit minor floating-point drift. LandLens bounds this empirically via the ±0.3 percentage point macro F1 reproducibility target and 3-seed replication (`seed ∈ {0, 1, 2}`).
 
@@ -336,26 +336,30 @@ Global seeding in [src/landlens/seed.py](../../src/landlens/seed.py) (`set_seed(
 
 ### Benchmark Protocol
 
-DataLoader throughput is verified using `src/landlens/data/benchmark.py` and `scripts/benchmark_dataloader.py` against the full local EuroSAT RGB training split (`18,900` tiles) on the local development workstation (NVIDIA GeForce RTX 2070 8 GB, Windows AMD64):
+DataLoader throughput is verified using [src/landlens/data/benchmark.py](../../src/landlens/data/benchmark.py) and [scripts/benchmark_dataloader.py](../../scripts/benchmark_dataloader.py) against the full local EuroSAT RGB training split (`18,900` tiles) on the local development workstation (NVIDIA GeForce RTX 2070 8 GB, Windows AMD64):
 
-- **Sweep grid:** `num_workers ∈ {0, 2, 4}` × `image_size ∈ {64, 224}` with training augmentation enabled (`hflip`, `vflip`, `rot90`), `batch_size = 64`, `pin_memory = True` (CUDA), and `persistent_workers = True` when `num_workers > 0`.
-- **Warm-up & measurement:** Discards 1 warm-up batch (capturing Windows `spawn` startup separately as first-batch latency) and times `50` steady-state batches (`3,200` images) to measure steady-state I/O, JPEG decode, $D_4$ augmentation, optional bilinear resize, normalization, and batch collation throughput (`images/sec` and `ms/batch`).
-- **Acceptance target:** Steady-state DataLoader throughput at the configured `data.num_workers` (`4` in [configs/base.yaml](../../configs/base.yaml)) must reach **≥ 1.5×** the measured ResNet-18 training-step reference throughput (forward + backward + SGD step on synthetic batches of size `64`) at the corresponding `image_size`, ensuring the 36-run ablation sweep is GPU-compute-bound rather than I/O-bound.
+- **Sweep grid:** `num_workers ∈ {0, 2, 4, 6}` × `image_size ∈ {64, 224}` with training augmentation enabled (`hflip`, `vflip`, `rot90`), `batch_size = 64`, `pin_memory = True` (CUDA), and `persistent_workers = True` when `num_workers > 0`.
+- **Prefetch-draining warm-up & multi-repeat measurement:** Uses `--warmup-batches auto` (`num_workers × prefetch_factor + 1`, i.e., `1 / 5 / 9 / 13` batches for `0 / 2 / 4 / 6` workers) to drain the entire prefetch queue before timing `250` steady-state batches (`16,000` images, 85% of an epoch) across `3` repeats, reporting the **median** throughput. Timing stops immediately after CUDA synchronization of the final measured batch (excluding iterator teardown) and includes host-to-device transfer (`non_blocking=True`).
+- **Reference model baseline:** Compared in isolation against synthetic `torchvision.models.resnet18(weights=None)` forward + backward + SGD steps at `batch_size = 64` (20 steps after 5 warm-up steps, without `deterministic=True`; actual training uses AdamW + `deterministic=True`, and end-to-end GPU utilization will be verified in M3). Machine-readable results are committed in [docs/crisp-dm/artifacts/dataloader_benchmark.json](artifacts/dataloader_benchmark.json).
 
-### Measured Throughput Results
+### Measured Throughput Results (Median of 3 Repeats)
 
-Measured on `cuda` (**NVIDIA GeForce RTX 2070** 8 GB, Windows AMD64) via `uv run python scripts/benchmark_dataloader.py --workers 0 2 4 --image-sizes 64 224 --max-batches 50`:
+Measured on `cuda` (**NVIDIA GeForce RTX 2070** 8 GB, Windows AMD64) via `uv run python scripts/benchmark_dataloader.py --data-root data --workers 0 2 4 6 --image-sizes 64 224 --max-batches 250 --warmup-batches auto --repeats 3 --json-out docs/crisp-dm/artifacts/dataloader_benchmark.json`:
 
-| `image_size` | `num_workers` | DataLoader Throughput (img/s) | Batch Latency (ms/batch) | First-Batch Latency (s) | ResNet-18 Train Ref. (img/s) | Headroom Ratio (Loader / Train) | Status (Target ≥ 1.5×) |
+| `image_size` | `num_workers` | Warm-up Batches | Median Loader Throughput (img/s) | Derived Batch Latency (ms/batch) | ResNet-18 Train Ref. (img/s) | Headroom Ratio (Loader / Train) | Assessment (1.5× Compute-Bound Bar) |
 |---:|---:|---:|---:|---:|---:|---:|---|
-| `64` | `0` | `915.8` | `69.9` | `0.092` | `3,065.3` | `0.30×` | Below target (single-process I/O bound) |
-| `64` | `2` | `2,436.9` | `26.3` | `10.744` | `3,065.3` | `0.80×` | Below target |
-| `64` | `4` | `5,171.6` | `12.4` | `21.237` | `3,065.3` | `1.69×` | **Pass (≥ 1.5×)** |
-| `224` | `0` | `476.6` | `134.3` | `0.162` | `437.9` | `1.09×` | Below target |
-| `224` | `2` | `775.9` | `82.5` | `9.670` | `437.9` | `1.77×` | **Pass (≥ 1.5×)** |
-| `224` | `4` | `1,387.1` | `46.1` | `19.736` | `437.9` | `3.17×` | **Pass (≥ 1.5×)** |
+| `64` | `0` | `1` | `751.4` | `85.2` | `3,519.8` | `0.21×` | Single-process I/O bound |
+| `64` | `2` | `5` | `1,599.6` | `40.0` | `3,519.8` | `0.45×` | Below 1.5× (Windows NTFS JPEG I/O bound) |
+| `64` | `4` | `9` | `2,253.0` | `28.4` | `3,519.8` | `0.64×` | I/O plateau (~8.4 s/epoch; budget safe) |
+| `64` | `6` | `13` | `2,247.0` | `28.5` | `3,519.8` | `0.64×` | Plateaued at 4 workers |
+| `224` | `0` | `1` | `334.1` | `191.5` | `390.6` | `0.86×` | Single-process CPU resize bound |
+| `224` | `2` | `5` | `596.2` | `107.3` | `390.6` | `1.53×` | **Pass (≥ 1.5×)** |
+| `224` | `4` | `9` | `807.6` | `79.2` | `390.6` | `2.07×` | **Pass (≥ 1.5×)** |
+| `224` | `6` | `13` | `1,668.9` | `38.3` | `390.6` | `4.27×` | **Pass (≥ 1.5×)** |
 
-**Conclusion:** With the default `data.num_workers = 4`, the loader achieves **1.69×** headroom at native `64×64` (`5,171.6 img/s` vs. `3,065.3 img/s`) and **3.17×** headroom at `224×224` (`1,387.1 img/s` vs. `437.9 img/s`), confirming that data loading will not bottleneck GPU training at either candidate input resolution. The ~20 s one-time Windows `spawn` startup cost at `num_workers = 4` is amortized across all epochs by `persistent_workers = True`.
+**Conclusion & M3 Handoff:**
+- At **`224×224`**, the default `data.num_workers = 4` achieves **2.07×** isolated headroom (`807.6 img/s` vs. `390.6 img/s`, clearing the ≥ 1.5× bar; `num_workers = 6` reaches **4.27×**), confirming `224×224` training is strictly GPU-compute-bound.
+- At native **`64×64`**, throughput scales cleanly from `751.4` (`0` workers) to **`2,253.0 img/s`** (`4` workers, **3.00×** speedup) and plateaus at `6` workers (`2,247.0 img/s`) due to Windows NTFS overhead opening thousands of small JPEGs—reaching **0.64×** of ResNet-18's very fast `3,519.8 img/s` synthetic step rate. Practically, `2,253 img/s` still processes a full `18,900`-tile training epoch in **~8.4 s** (~4.2 min for 30 epochs, keeping the entire 36-run ablation sweep well within the 3 GPU-hour budget). If M3-02 selects native `64×64` and wants higher GPU utilization, an optional ~220 MB in-memory `uint8` tensor cache (with `num_workers = 0`) eliminates disk I/O completely.
 
 ---
 
@@ -363,22 +367,22 @@ Measured on `cuda` (**NVIDIA GeForce RTX 2070** 8 GB, Windows AMD64) via `uv run
 
 | Safeguard | Risk Mitigated | Enforcement Mechanism (Code / Artifact) | Automated Verification |
 |---|---|---|---|
-| **Train-only channel statistics** | Normalization leakage from `val`/`test` pixel distributions | `compute_train_stats()` opens only `spec.indices("train")`; `load_stats()` rejects `computed_on != "train"` | [tests/test_stats.py](../../tests/test_stats.py) (`test_compute_train_stats_zero_leakage`, `test_committed_eurosat_train_stats`); `scripts/compute_stats.py --check` |
-| **Opt-in held-out test split** | Accidental tuning, early stopping, or calibration on `test` | `build_dataloaders(..., include_test=False)` returns `test=None` by default; `policy` embedded in [splits/eurosat_70_15_15.json](../../splits/eurosat_70_15_15.json) | M2-07 loader test suite (`tests/test_loaders.py`); [tests/test_splits.py](../../tests/test_splits.py) |
-| **Disjoint, exhaustive, stratified splits** | Sample overlap across splits or class-ratio drift | `sha256-rank-v1` + automatic `SplitSpec.validate()` on every load | [tests/test_splits.py](../../tests/test_splits.py) (`test_validate_rejects_every_corrupted_invariant`, `test_committed_eurosat_split_invariants`) |
-| **Strictly nested train-only subsets** | `val`/`test` bleed into subsets or non-nested fractions | Independent `"subset"` hash stream over `train` only; `SplitSpec.validate()` enforces `subset ⊆ train` and `10% ⊂ 50% ⊂ 100%` | [tests/test_subsets.py](../../tests/test_subsets.py) (`test_nested_subsets_exact_counts_strict_nesting_and_disjoint_from_val_test`, `test_committed_eurosat_subset_invariants`) |
-| **Manifest SHA-256 & OS path binding** | Silent index misalignment after file edits or OS transfer | `scan_manifest()` NFC + codepoint sort + casefold check; `verify_manifest()` and `load_stats(expected_manifest_sha256=...)` | [tests/test_splits.py](../../tests/test_splits.py), [tests/test_create_splits_script.py](../../tests/test_create_splits_script.py), [tests/test_compute_stats_script.py](../../tests/test_compute_stats_script.py) |
+| **Train-only channel statistics bound to split membership** | Normalization leakage from `val`/`test` or reusing seed-42 stats on another split | `compute_train_stats()` verifies manifest first and opens only `spec.indices("train")`; `load_stats()` + `build_datasets()` require matching `computed_on == "train"`, `manifest_sha256`, `train_indices_sha256`, `split_seed`, and `num_images` | [tests/test_stats.py](../../tests/test_stats.py), [tests/test_loaders.py](../../tests/test_loaders.py); `scripts/compute_stats.py --check` |
+| **Opt-in held-out test split** | Accidental tuning, early stopping, or calibration on `test` | `build_dataloaders(..., include_test=False)` returns `test=None` by default; `policy` embedded in [splits/eurosat_70_15_15.json](../../splits/eurosat_70_15_15.json) | [tests/test_loaders.py](../../tests/test_loaders.py); [tests/test_splits.py](../../tests/test_splits.py) |
+| **Disjoint, exhaustive, stratified splits** | Sample overlap across splits or class-ratio drift | `sha256-rank-v1` + automatic `SplitSpec.validate()` + `MappingProxyType` immutability on every load | [tests/test_splits.py](../../tests/test_splits.py) (`test_validate_rejects_every_corrupted_invariant`, `test_committed_eurosat_split_invariants`) |
+| **Nested train-only subsets** | `val`/`test` bleed into subsets or non-nested fractions | Independent `"subset"` hash stream over `train` only; `SplitSpec.validate()` enforces `subset ⊆ train` and monotone nesting (`10% ⊂ 50% ⊂ 100%` on EuroSAT) | [tests/test_subsets.py](../../tests/test_subsets.py) (`test_nested_subsets_exact_counts_strict_nesting_and_disjoint_from_val_test`, `test_committed_eurosat_subset_invariants`) |
+| **Ordered-path fingerprint & per-tile content verification** | Silent index misalignment or undetected file tampering | `scan_manifest()` NFC + codepoint sort + casefold check + `manifest_sha256`; per-tile SHA-256 content hashes verified via `scripts/download_data.py --verify-only` | [tests/test_eurosat.py](../../tests/test_eurosat.py), [tests/test_splits.py](../../tests/test_splits.py), [tests/test_create_splits_script.py](../../tests/test_create_splits_script.py), [tests/test_compute_stats_script.py](../../tests/test_compute_stats_script.py) |
 | **Zero evaluation augmentation / subsetting** | Corrupted or stochastic validation/test metrics | `build_eval_transform()` accepts no `AugmentationConfig`; `val`/`test` always bind full `4,050`-tile splits | [tests/test_transforms.py](../../tests/test_transforms.py) (`test_eval_transform_deterministic_no_random_and_exact_formula`) |
-| **Per-loader RNG isolation** | Validation passes perturbing training shuffle/aug RNG | Separate `seeded_loader_kwargs(cfg.seed)` per loader + `seed_worker` | [tests/test_seed.py](../../tests/test_seed.py), [tests/test_determinism.py](../../tests/test_determinism.py), M2-07 loader tests |
+| **Per-loader RNG isolation** | Validation passes perturbing training shuffle/aug RNG | Separate `seeded_loader_kwargs(cfg.seed)` per loader + `seed_worker` | [tests/test_seed.py](../../tests/test_seed.py), [tests/test_determinism.py](../../tests/test_determinism.py), [tests/test_loaders.py](../../tests/test_loaders.py) |
 | **Fixture-only CPU CI** | CI flakiness or accidental reliance on untracked local files | Synthetic `tmp_path` fixtures & [synthetic.py](../../src/landlens/data/synthetic.py); raw-data tests gated by `@pytest.mark.data` | Full CPU `pytest` suite in GitHub Actions CI |
-| **Documentation-to-artifact consistency** | Stale stats/counts in CRISP-DM Phase 3 documentation | Automated assertions cross-checking this doc against committed split & stats JSONs | [tests/test_data_prep_doc.py](../../tests/test_data_prep_doc.py) |
-| **Spatial autocorrelation & near-duplicates (Risk R4)** | Inflated in-distribution test metrics from neighboring Sentinel-2 tiles | EuroSAT RGB omits geolocation metadata (spatial blocking impossible); audited via near-duplicate EDA in `docs/crisp-dm/02-data-understanding.md` and probed via external OOD tiles in M5-05 | Documented caveat in [01-business-understanding.md](01-business-understanding.md) (R4) and `docs/crisp-dm/02-data-understanding.md` |
+| **Documentation-to-artifact consistency** | Stale stats/counts/benchmarks in CRISP-DM Phase 3 documentation | Automated assertions cross-checking this doc against committed split, stats, and benchmark JSONs | [tests/test_data_prep_doc.py](../../tests/test_data_prep_doc.py) |
+| **Spatial autocorrelation & near-duplicates (Risk R4)** | Inflated in-distribution test metrics from similar/neighboring tiles | EuroSAT RGB omits geolocation metadata (spatial blocking impossible); Phase 2 EDA (`docs/crisp-dm/02-data-understanding.md`) found `0` exact duplicates and `4` non-flat `SeaLake` near-duplicate groups (`12` tiles total), of which `2` groups (`5` tiles) span splits yielding **`1` validation tile** and **`1` test tile** with a direct confirmed match in `train` | Documented caveat in [01-business-understanding.md](01-business-understanding.md) (R4) and `docs/crisp-dm/02-data-understanding.md`; probed via external OOD tiles in M5-05 |
 
 ---
 
 ## 12. Limitations & Open Trade-offs
 
-1. **No geographic / spatial split (Risk R4):** EuroSAT RGB distributes tiles without geographic coordinates or scene IDs, preventing true spatial blocking. Class-stratified random splitting preserves comparability with Helber et al. (2019), while the near-duplicate audit in `docs/crisp-dm/02-data-understanding.md` and the external OOD evaluation (M5-05) explicitly bound geographic generalization risk.
+1. **No geographic / spatial split & localized `SeaLake` near-duplicates (Risk R4):** EuroSAT RGB distributes tiles without geographic coordinates or scene IDs, preventing true spatial blocking. Phase 2's near-duplicate audit (`docs/crisp-dm/02-data-understanding.md`) found `0` exact pixel duplicates and `4` non-flat `SeaLake` near-duplicate groups (`12` tiles total), with `2` groups (`5` tiles) spanning splits and producing **`1` validation tile** and **`1` test tile** with a direct confirmed near-duplicate match in `train`. Retaining all 27,000 tiles preserves comparability with Helber et al. (2019), while this caveat and the external OOD evaluation (M5-05) explicitly bound geographic generalization claims.
 2. **Conditioning on one 10% / 50% nested subset draw:** Fixing subsets by `split_seed = 42` eliminates draw noise from paired ablation contrasts and cleanly separates training stochasticity, at the expense of conditioning `10%` and `50%` metrics on a single stratified draw rather than averaging across multiple subsamples.
 3. **Shared 100% train normalization stats across fractions:** Reusing `splits/eurosat_train_stats.json` (computed on `18,900` train tiles) for `10%` and `50%` runs avoids confounding `train_fraction` with normalization shift and maintains zero leakage from `val`/`test`, while implicitly assuming sensor-level channel moments are known from the full unlabeled training pool.
 4. **Native 64×64 vs. upsampled 224×224 resolution:** The preparation pipeline cleanly supports both native `64×64` (zero resize overhead) and upsampled `224×224` (`BILINEAR`, `antialias=True`); the final resolution trade-off (accuracy vs. CPU serving latency vs. Grad-CAM spatial fidelity) is deferred to M3-02.
@@ -405,12 +409,13 @@ uv run python scripts/create_splits.py --data-root data --check
 uv run python scripts/compute_stats.py --data-root data
 uv run python scripts/compute_stats.py --data-root data --check
 
-# 4. Benchmark DataLoader throughput across num_workers in {0, 2, 4} and image_size in {64, 224}
-uv run python scripts/benchmark_dataloader.py
+# 4. Benchmark DataLoader throughput across num_workers in {0, 2, 4, 6} and image_size in {64, 224}
+uv run python scripts/benchmark_dataloader.py --data-root data --workers 0 2 4 6 --image-sizes 64 224 --max-batches 250 --warmup-batches auto --repeats 3
 
 # 5. Run automated data-preparation verification & documentation consistency tests (CPU-only)
 uv run pytest tests/test_eurosat.py tests/test_splits.py tests/test_subsets.py \
-    tests/test_stats.py tests/test_transforms.py tests/test_determinism.py \
+    tests/test_stats.py tests/test_transforms.py tests/test_dataset.py \
+    tests/test_loaders.py tests/test_benchmark.py tests/test_determinism.py \
     tests/test_data_prep_doc.py
 ```
 

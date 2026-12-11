@@ -119,3 +119,14 @@ def test_data_prep_doc_matches_committed_split_and_train_stats() -> None:
     assert f"{stats_data['pixels_per_channel']:,}" in doc_text
     assert f"split_seed = {split_data['split_seed']}" in doc_text
     assert split_data["method"] in doc_text
+    assert stats_data["train_indices_sha256"] in doc_text
+
+    # Cross-check Section 10 throughput table against committed dataloader_benchmark.json
+    bench_path = CRISP_DM_DIR / "artifacts" / "dataloader_benchmark.json"
+    assert bench_path.is_file(), f"Missing committed benchmark JSON: {bench_path}"
+    bench_data = json.loads(bench_path.read_text(encoding="utf-8"))
+    for row in bench_data["results"]:
+        expected_ips = f"`{row['images_per_sec']:,.1f}`"
+        expected_ratio = f"`{row['loader_to_model_ratio']:.2f}\u00d7`"
+        assert expected_ips in doc_text, f"Missing benchmark throughput {expected_ips} in doc"
+        assert expected_ratio in doc_text, f"Missing benchmark ratio {expected_ratio} in doc"
