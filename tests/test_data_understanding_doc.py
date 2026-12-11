@@ -170,32 +170,42 @@ def test_data_understanding_key_eda_numbers_match_artifacts() -> None:
         assert f"{value:.4f}" in doc_text, f"Missing EDA mean[{channel}] ({value:.4f}) in doc"
         assert f"{value:.6f}" in doc_text, f"Missing exact EDA mean[{channel}] ({value:.6f}) in doc"
 
+    # Check exact 6 d.p. std and round-half-up 4 d.p. std (0.115550 -> 0.1156)
+    from decimal import ROUND_HALF_UP, Decimal
+
     for channel, value in zip(("R", "G", "B"), summary["channel_stats"]["std"], strict=True):
-        assert f"{value:.4f}" in doc_text, f"Missing EDA std[{channel}] ({value:.4f}) in doc"
+        rounded_4 = str(Decimal(f"{value:.6f}").quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
+        assert rounded_4 in doc_text, f"Missing EDA std[{channel}] ({rounded_4}) in doc"
         assert f"{value:.6f}" in doc_text, f"Missing exact EDA std[{channel}] ({value:.6f}) in doc"
 
-    # Data quality and flat tile breakdown
+    # Data quality and flat tile breakdown (specific labeled assertions)
     quality = summary["quality"]
-    assert f"{quality['flat_tile_count']:,}" in doc_text
-    assert f"{quality['flat_tiles_by_class']['SeaLake']:,}" in doc_text
-    assert f"{quality['flat_tiles_by_class']['Forest']:,}" in doc_text
+    assert f"**{quality['flat_tile_count']:,}**" in doc_text
+    assert f"`{quality['flat_tiles_by_class']['SeaLake']:,}`" in doc_text
+    assert f"`{quality['flat_tiles_by_class']['Forest']:,}`" in doc_text
 
-    # Exact & near-duplicate counts and R4 cross-split overlap
+    # Exact & near-duplicate counts and R4 cross-split overlap (specific labeled phrases)
     dup_info = summary["duplicates"]
     assert dup_info["exact_group_count"] == 0
     assert dup_info["exact_tile_count"] == 0
-    assert str(dup_info["combined_group_count"]) in doc_text
-    assert f"{dup_info['combined_tile_count']:,}" in doc_text
-    assert f"{dup_info['confirmed_near_pair_count']:,}" in doc_text
-    assert f"{dup_info['near_candidate_pair_count']:,}" in doc_text
+    assert f"**`{dup_info['combined_group_count']}`** near-duplicate groups" in doc_text
+    assert f"**`{dup_info['combined_tile_count']:,}`** tiles" in doc_text
+    assert (
+        f"**`{dup_info['confirmed_near_pair_count']:,}`** confirmed near-duplicate pairs"
+        in doc_text
+    )
+    assert f"**`{dup_info['near_candidate_pair_count']:,}`** candidate pairs" in doc_text
 
     largest_group_size = max(len(g) for g in duplicates["groups"])
-    assert f"{largest_group_size:,}" in doc_text
+    assert f"| **{largest_group_size:,}** |" in doc_text
 
     overlap = dup_info.get("cross_split_overlap")
     if overlap is not None:
-        assert str(overlap["groups_spanning_splits"]) in doc_text
-        assert f"{overlap['tiles_in_cross_split_groups']:,}" in doc_text
+        assert f"**`{overlap['groups_spanning_splits']}`** `SeaLake` groups" in doc_text
+        assert f"**`{overlap['tiles_in_cross_split_groups']:,}`** tiles" in doc_text
+        direct = overlap["holdout_tiles_with_direct_train_match"]
+        assert f"**`{direct['val']}` validation tile**" in doc_text
+        assert f"**`{direct['test']}` test tile**" in doc_text
 
     # Expected confusable pair distances (AnnualCrop-PermanentCrop rank 1, Highway-River rank 5)
     confusable_by_pair = {
