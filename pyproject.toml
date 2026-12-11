@@ -110,6 +110,7 @@ addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importli
 markers = [
     "slow: takes more than a few seconds",
     "gpu: requires a CUDA device (skipped in CI)",
+    "data: requires the downloaded EuroSAT dataset under data/ (skipped when absent)",
 ]
 
 [tool.coverage.run]
