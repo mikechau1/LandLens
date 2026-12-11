@@ -306,7 +306,8 @@ def test_loader_kwargs_pin_memory_workers_drop_last_and_provenance(
 
     # Normal batch_size=16 -> 140 % 16 == 12 != 1 -> drop_last=False
     # num_workers=2 -> spawn + persistent_workers=True (train/val), False (test)
-    # Explicit device="cuda" -> pin_memory=True
+    # Explicit device="cuda" -> pin_memory=True only when CUDA is available
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     cfg_w = _make_cfg(data_root, batch_size=16, num_workers=2, device="cpu")
     loaders_w = build_dataloaders(
         cfg_w,
@@ -339,8 +340,12 @@ def test_loader_kwargs_pin_memory_workers_drop_last_and_provenance(
     cfg_auto = _make_cfg(data_root, device="auto")
     loaders_auto = build_dataloaders(cfg_auto, split_path=split_path, stats_path=stats_path)
     assert loaders_auto.train.pin_memory is False
+    loaders_cuda_on_cpu = build_dataloaders(
+        cfg_drop, device="cuda", split_path=split_path, stats_path=stats_path
+    )
+    assert loaders_cuda_on_cpu.train.pin_memory is False
 
-    # Provenance dict is JSON-serializable and complete
+    # Provenance dict is JSON-serializable, portable (no local absolute path), and complete
     prov = loaders_w.provenance()
     encoded = json.dumps(prov)
     decoded = json.loads(encoded)
@@ -348,7 +353,12 @@ def test_loader_kwargs_pin_memory_workers_drop_last_and_provenance(
     assert decoded["class_names"] == list(CLASS_NAMES)
     assert decoded["normalization"]["source"] == "train_stats"
     assert decoded["manifest_sha256"] == loaders_w.manifest_sha256
-    assert decoded["split_path"] == split_path.as_posix()
+    assert decoded["train_indices_sha256"] == loaders_w.train_indices_sha256
+    assert decoded["split_seed"] == cfg_w.data.split_seed
+    assert decoded["train_fraction"] == cfg_w.data.train_fraction
+    assert decoded["image_size"] == cfg_w.data.image_size
+    assert not Path(decoded["split_path"]).is_absolute()
+    assert decoded["split_path"].endswith(split_path.name)
 
 
 def test_error_paths_raise_data_error(
@@ -366,6 +376,14 @@ def test_error_paths_raise_data_error(
     cfg_ok = _make_cfg(data_root)
     with pytest.raises(DataError, match="Cannot read split file"):
         build_datasets(cfg_ok, split_path=tmp_path / "missing_split.json", stats_path=stats_path)
+
+    # 2b. Different split seed over the SAME manifest must reject seed-42 stats (zero leakage!)
+    manifest = scan_manifest(default_image_dir(data_root))
+    spec_alt = build_split_spec(manifest, seed=43)
+    alt_split_path = save_split_spec(spec_alt, tmp_path / "split_seed43.json")
+    cfg_alt = _make_cfg(data_root).with_overrides("data.split_seed=43")
+    with pytest.raises(DataError, match="train_indices_sha256 mismatch"):
+        build_datasets(cfg_alt, split_path=alt_split_path, stats_path=stats_path)
 
     # 3. Missing stats file
     with pytest.raises(DataError, match="cannot read stats file"):

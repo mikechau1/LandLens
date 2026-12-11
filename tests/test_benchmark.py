@@ -81,12 +81,48 @@ def test_measure_loader_throughput_steady_state_and_warmup_zero() -> None:
     assert res_all.num_images == 32
 
 
-def test_measure_loader_throughput_fallback_when_all_warmup() -> None:
+def test_measure_loader_throughput_rejects_zero_measured_after_warmup() -> None:
     loader = _tiny_loader(num_samples=8, batch_size=8)  # 1 batch
-    res = measure_loader_throughput(loader, device="cpu", max_batches=5, warmup_batches=2)
+    with pytest.raises(ValueError, match="leaving 0 measured batches"):
+        measure_loader_throughput(loader, device="cpu", max_batches=5, warmup_batches=2)
+    # Explicit warmup_batches=0 succeeds for single-batch loaders
+    res = measure_loader_throughput(loader, device="cpu", max_batches=5, warmup_batches=0)
     assert res.num_batches == 1
     assert res.num_images == 8
-    assert res.images_per_sec > 0.0
+
+
+def test_measure_loader_throughput_excludes_iterator_teardown_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Iterator cleanup / worker teardown after the last batch must not inflate elapsed time."""
+    from landlens.data import benchmark as bench_mod
+
+    clock = {"t": 0.0}
+
+    def _fake_clock() -> float:
+        return clock["t"]
+
+    class _SlowTeardownLoader:
+        num_workers = 0
+        prefetch_factor = None
+
+        def __iter__(self):
+            try:
+                for _ in range(2):
+                    clock["t"] += 1.0
+                    yield torch.zeros(4, 3, 8, 8), torch.zeros(4, dtype=torch.long)
+            finally:
+                clock["t"] += 10.0  # simulated worker shutdown delay
+
+    monkeypatch.setattr(bench_mod.time, "perf_counter", _fake_clock)
+    res = measure_loader_throughput(
+        _SlowTeardownLoader(),  # type: ignore[arg-type]
+        device="cpu",
+        max_batches=1,
+        warmup_batches=1,
+    )
+    assert res.seconds == pytest.approx(1.0)
+    assert res.images_per_sec == pytest.approx(4.0)
 
 
 def test_measure_loader_throughput_validation_and_auto_device(
@@ -280,3 +316,25 @@ def test_benchmark_cli_main_runs_and_writes_json(
     )
     assert rc_data_err == 2
     assert "Error:" in capsys.readouterr().err
+
+    # Invalid numeric flags exit 2 cleanly before running model benchmark
+    assert script.main(["--max-batches", "0"]) == 2
+    assert script.main(["--warmup-batches", "-1"]) == 2
+    assert script.main(["--repeats", "0"]) == 2
+
+
+def test_benchmark_cli_cuda_unavailable_exits_2(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    script = _load_script_module()
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    rc = script.main(["--device", "cuda", "--model-steps", "0"])
+    assert rc == 2
+    assert "CUDA is not available" in capsys.readouterr().err
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    rc_ord = script.main(["--device", "cuda:3", "--model-steps", "0"])
+    assert rc_ord == 2
+    assert "ordinal 3" in capsys.readouterr().err

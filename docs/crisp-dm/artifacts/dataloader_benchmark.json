@@ -1,0 +1,166 @@
+{
+  "device": "cuda",
+  "device_name": "NVIDIA GeForce RTX 2070",
+  "batch_size": 64,
+  "max_batches": 250,
+  "warmup_batches": "auto",
+  "repeats": 3,
+  "model_throughputs": {
+    "64": 3519.847678584321,
+    "224": 390.63175928379604
+  },
+  "results": [
+    {
+      "image_size": 64,
+      "num_workers": 0,
+      "batch_size": 64,
+      "repeats": 3,
+      "repeat_images_per_sec": [
+        751.37,
+        787.46,
+        730.02
+      ],
+      "num_images": 16000,
+      "num_batches": 250,
+      "seconds": 21.294545599999765,
+      "images_per_sec": 751.3661150863053,
+      "first_batch_seconds": 0.08775449999848206,
+      "warmup_batches": 1,
+      "model_images_per_sec": 3519.847678584321,
+      "loader_to_model_ratio": 0.2134655200160548
+    },
+    {
+      "image_size": 64,
+      "num_workers": 2,
+      "batch_size": 64,
+      "repeats": 3,
+      "repeat_images_per_sec": [
+        1513.78,
+        1599.63,
+        1647.24
+      ],
+      "num_images": 16000,
+      "num_batches": 250,
+      "seconds": 10.002295899999808,
+      "images_per_sec": 1599.6327403191808,
+      "first_batch_seconds": 0.2471564000006765,
+      "warmup_batches": 5,
+      "model_images_per_sec": 3519.847678584321,
+      "loader_to_model_ratio": 0.4544607853492545
+    },
+    {
+      "image_size": 64,
+      "num_workers": 4,
+      "batch_size": 64,
+      "repeats": 3,
+      "repeat_images_per_sec": [
+        2602.93,
+        2195.71,
+        2253.01
+      ],
+      "num_images": 16000,
+      "num_batches": 250,
+      "seconds": 7.101619400000345,
+      "images_per_sec": 2253.0072507123127,
+      "first_batch_seconds": 0.3084668999999849,
+      "warmup_batches": 9,
+      "model_images_per_sec": 3519.847678584321,
+      "loader_to_model_ratio": 0.6400865765925615
+    },
+    {
+      "image_size": 64,
+      "num_workers": 6,
+      "batch_size": 64,
+      "repeats": 3,
+      "repeat_images_per_sec": [
+        2246.96,
+        2244.62,
+        2256.64
+      ],
+      "num_images": 16000,
+      "num_batches": 250,
+      "seconds": 7.120725400000083,
+      "images_per_sec": 2246.96208619417,
+      "first_batch_seconds": 0.49612789999991946,
+      "warmup_batches": 13,
+      "model_images_per_sec": 3519.847678584321,
+      "loader_to_model_ratio": 0.6383691259895359
+    },
+    {
+      "image_size": 224,
+      "num_workers": 0,
+      "batch_size": 64,
+      "repeats": 3,
+      "repeat_images_per_sec": [
+        341.18,
+        334.12,
+        328.54
+      ],
+      "num_images": 16000,
+      "num_batches": 250,
+      "seconds": 47.886492600000565,
+      "images_per_sec": 334.1234475794498,
+      "first_batch_seconds": 0.2056219999994937,
+      "warmup_batches": 1,
+      "model_images_per_sec": 390.63175928379604,
+      "loader_to_model_ratio": 0.855341225178538
+    },
+    {
+      "image_size": 224,
+      "num_workers": 2,
+      "batch_size": 64,
+      "repeats": 3,
+      "repeat_images_per_sec": [
+        603.59,
+        596.25,
+        594.82
+      ],
+      "num_images": 16000,
+      "num_batches": 250,
+      "seconds": 26.834466299998894,
+      "images_per_sec": 596.2481169227002,
+      "first_batch_seconds": 0.6797857999990811,
+      "warmup_batches": 5,
+      "model_images_per_sec": 390.63175928379604,
+      "loader_to_model_ratio": 1.5263687673933415
+    },
+    {
+      "image_size": 224,
+      "num_workers": 4,
+      "batch_size": 64,
+      "repeats": 3,
+      "repeat_images_per_sec": [
+        833.67,
+        807.62,
+        798.57
+      ],
+      "num_images": 16000,
+      "num_batches": 250,
+      "seconds": 19.811407200000758,
+      "images_per_sec": 807.6155236463661,
+      "first_batch_seconds": 1.0307238999994297,
+      "warmup_batches": 9,
+      "model_images_per_sec": 390.63175928379604,
+      "loader_to_model_ratio": 2.067459965690166
+    },
+    {
+      "image_size": 224,
+      "num_workers": 6,
+      "batch_size": 64,
+      "repeats": 3,
+      "repeat_images_per_sec": [
+        1054.15,
+        1668.88,
+        1797.27
+      ],
+      "num_images": 16000,
+      "num_batches": 250,
+      "seconds": 9.58728450000126,
+      "images_per_sec": 1668.8771465995294,
+      "first_batch_seconds": 0.651559100000668,
+      "warmup_batches": 13,
+      "model_images_per_sec": 390.63175928379604,
+      "loader_to_model_ratio": 4.272251569251135
+    }
+  ]
+}

@@ -19,10 +19,15 @@ class DataError(RuntimeError):
 
 
 class Sample(NamedTuple):
-    """Lightweight, spawn-picklable sample record (POSIX relpath relative to ``image_dir``)."""
+    """Lightweight, spawn-picklable sample record (POSIX relpath relative to ``image_dir``).
+
+    ``relpath`` is the canonical NFC POSIX identifier used for provenance and bootstrap
+    pairing; ``disk_relpath`` optionally preserves a non-NFC on-disk filename for I/O.
+    """
 
     relpath: str
     label: int
+    disk_relpath: str | None = None
 
 
 Transform = Callable[[Image.Image], torch.Tensor]
@@ -68,7 +73,8 @@ class EuroSATDataset(Dataset[tuple[torch.Tensor, int]]):
 
         by_parent: dict[str, list[tuple[str, str]]] = {}
         for sample in self.samples:
-            parent, name = _split_relpath(sample.relpath)
+            io_relpath = sample.disk_relpath or sample.relpath
+            parent, name = _split_relpath(io_relpath)
             by_parent.setdefault(parent, []).append((name, sample.relpath))
 
         missing: list[str] = []
@@ -96,7 +102,8 @@ class EuroSATDataset(Dataset[tuple[torch.Tensor, int]]):
 
     def __getitem__(self, index: int) -> tuple[torch.Tensor, int]:
         sample = self.samples[index]
-        path = self.image_dir / sample.relpath
+        io_relpath = sample.disk_relpath or sample.relpath
+        path = self.image_dir / io_relpath
         try:
             with Image.open(path) as im:
                 img = im.convert("RGB")

@@ -3,19 +3,36 @@
 import argparse
 import gc
 import json
+import statistics
 import sys
 from collections.abc import Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import torch
 import torchvision
 
 from landlens.config import ConfigError, load_config
-from landlens.data.benchmark import measure_loader_throughput, measure_model_throughput
+from landlens.data.benchmark import (
+    LoaderThroughput,
+    measure_loader_throughput,
+    measure_model_throughput,
+)
 from landlens.data.dataset import DataError
 from landlens.data.loaders import build_dataloaders
+
+
+def _parse_warmup_arg(raw: str) -> int | Literal["auto"]:
+    if raw == "auto":
+        return "auto"
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"--warmup-batches must be 'auto' or an int >= 0, got {raw!r}") from exc
+    if value < 0:
+        raise ValueError(f"--warmup-batches must be 'auto' or an int >= 0, got {raw!r}")
+    return value
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -67,14 +84,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-batches",
         type=int,
-        default=50,
-        help="Maximum measured batches per configuration after warmup (default: 50).",
+        default=250,
+        help="Maximum measured batches per repeat after warmup (default: 250).",
     )
     parser.add_argument(
         "--warmup-batches",
+        default="auto",
+        help="Warmup batches excluded from timing: 'auto' (num_workers*prefetch+1) or int >= 0 (default: auto).",
+    )
+    parser.add_argument(
+        "--repeats",
         type=int,
         default=1,
-        help="Warmup batches excluded from steady-state timing (default: 1).",
+        help="Number of repeated timing passes per configuration; reports median (default: 1).",
     )
     parser.add_argument(
         "--model-steps",
@@ -101,27 +123,67 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _resolve_device(device_arg: str) -> torch.device:
+def _resolve_device(device_arg: str) -> tuple[torch.device, str]:
     if device_arg == "auto":
-        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    return torch.device(device_arg)
+        dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    else:
+        dev = torch.device(device_arg)
+
+    if dev.type == "cuda":
+        if not torch.cuda.is_available():
+            raise ValueError(f"Requested device {device_arg!r}, but CUDA is not available.")
+        count = torch.cuda.device_count()
+        idx = 0 if dev.index is None else dev.index
+        if idx < 0 or idx >= count:
+            raise ValueError(
+                f"Requested CUDA ordinal {idx}, but only {count} CUDA device(s) are available."
+            )
+        return dev, torch.cuda.get_device_name(dev)
+
+    return dev, "CPU"
+
+
+def _aggregate_repeats(runs: Sequence[LoaderThroughput]) -> LoaderThroughput:
+    if len(runs) == 1:
+        return runs[0]
+    med_ips = float(statistics.median(r.images_per_sec for r in runs))
+    med_sec = float(statistics.median(r.seconds for r in runs))
+    med_first = float(statistics.median(r.first_batch_seconds for r in runs))
+    return LoaderThroughput(
+        num_images=runs[0].num_images,
+        num_batches=runs[0].num_batches,
+        seconds=med_sec,
+        images_per_sec=med_ips,
+        first_batch_seconds=med_first,
+        warmup_batches=runs[0].warmup_batches,
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        if args.max_batches < 1:
+            raise ValueError(f"--max-batches must be >= 1, got {args.max_batches!r}")
+        if args.repeats < 1:
+            raise ValueError(f"--repeats must be >= 1, got {args.repeats!r}")
+        if args.model_steps < 0:
+            raise ValueError(f"--model-steps must be >= 0, got {args.model_steps!r}")
+        if args.model_warmup < 0:
+            raise ValueError(f"--model-warmup must be >= 0, got {args.model_warmup!r}")
+        warmup_arg = _parse_warmup_arg(str(args.warmup_batches))
+
         cfg = load_config(args.config, overrides=args.override)
         if args.data_root is not None:
             cfg = replace(cfg, data=replace(cfg.data, root=args.data_root))
-        device = _resolve_device(args.device)
+        device, device_name = _resolve_device(args.device)
     except (ConfigError, RuntimeError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
 
-    device_name = torch.cuda.get_device_name(device) if device.type == "cuda" else "CPU"
     print(
         f"Benchmarking EuroSAT DataLoader on {device} ({device_name}) | "
-        f"batch_size={cfg.train.batch_size} | max_batches={args.max_batches}"
+        f"batch_size={cfg.train.batch_size} | max_batches={args.max_batches} | "
+        f"warmup={warmup_arg} | repeats={args.repeats}"
     )
 
     model_throughputs: dict[int, float] = {}
@@ -164,12 +226,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                     split_path=args.split_path,
                     stats_path=args.stats_path,
                 )
-                metrics = measure_loader_throughput(
-                    loaders.train,
-                    device=device,
-                    max_batches=args.max_batches,
-                    warmup_batches=args.warmup_batches,
-                )
+                repeat_runs: list[LoaderThroughput] = []
+                for _ in range(args.repeats):
+                    repeat_runs.append(
+                        measure_loader_throughput(
+                            loaders.train,
+                            device=device,
+                            max_batches=args.max_batches,
+                            warmup_batches=warmup_arg,
+                        )
+                    )
+                metrics = _aggregate_repeats(repeat_runs)
                 del loaders
                 gc.collect()
 
@@ -178,6 +245,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "image_size": image_size,
                     "num_workers": num_workers,
                     "batch_size": cfg.train.batch_size,
+                    "repeats": args.repeats,
+                    "repeat_images_per_sec": [round(r.images_per_sec, 2) for r in repeat_runs],
                     **asdict(metrics),
                     "model_images_per_sec": model_ips,
                     "loader_to_model_ratio": ratio,
@@ -191,8 +260,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 print(
                     f"  size={image_size:3d} | workers={num_workers} | "
-                    f"batches={metrics.num_batches:3d} | images={metrics.num_images:5d} | "
-                    f"time={metrics.seconds:6.3f}s | "
+                    f"warmup={metrics.warmup_batches:2d} | batches={metrics.num_batches:3d} | "
+                    f"images={metrics.num_images:5d} | time={metrics.seconds:6.3f}s | "
                     f"throughput={metrics.images_per_sec:8.1f} img/s | "
                     f"first_batch={metrics.first_batch_seconds:6.3f}s{ratio_str}"
                 )
@@ -208,7 +277,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "device_name": device_name,
             "batch_size": cfg.train.batch_size,
             "max_batches": args.max_batches,
-            "warmup_batches": args.warmup_batches,
+            "warmup_batches": warmup_arg,
+            "repeats": args.repeats,
             "model_throughputs": {str(k): v for k, v in model_throughputs.items()},
             "results": rows,
         }
