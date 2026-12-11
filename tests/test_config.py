@@ -240,3 +240,19 @@ def test_absolute_base_path_loads(tmp_path: Path, configs_dir: Path) -> None:
     child = tmp_path / "abs_child.yaml"
     child.write_text(f"_base_: {base_abs.as_posix()}\nseed: 9\n", encoding="utf-8")
     assert load_config(child).seed == 9
+
+
+def test_yaml_merge_anchor_supported_and_unhashable_key_rejected(tmp_path: Path) -> None:
+    merge_cfg = tmp_path / "merge_key.yaml"
+    merge_cfg.write_text(
+        "seed: 4\noptimizer:\n  <<: {name: sgd, lr: 1.0e-2}\n  lr: 5.0e-3\n",
+        encoding="utf-8",
+    )
+    cfg = load_config(merge_cfg)
+    assert cfg.optimizer.name == "sgd"
+    assert cfg.optimizer.lr == pytest.approx(5e-3)
+
+    unhashable = tmp_path / "unhashable.yaml"
+    unhashable.write_text("[1, 2]: value\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="unhashable YAML mapping key"):
+        load_config(unhashable)

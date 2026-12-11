@@ -139,6 +139,40 @@ def test_competing_loggers_cannot_claim_same_dir(tmp_path: Path) -> None:
         first.log_scalar("train/loss", 0.5, 0)
         with pytest.raises(FileExistsError):
             ExperimentLogger(run_dir)
+        with pytest.raises(FileExistsError, match="locked by an active logger"):
+            ExperimentLogger(run_dir, overwrite=True)
+
+    # Once the first logger closes, overwrite=True succeeds cleanly.
+    with ExperimentLogger(run_dir, overwrite=True) as second:
+        second.log_scalar("train/loss", 0.2, 0)
+
+
+def test_from_config_cleans_up_even_if_close_raises(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = Config().with_overrides(
+        f"logging.runs_dir={tmp_path.as_posix()}/runs",
+        "logging.experiment=closefail",
+    )
+
+    def _boom_meta(_path: str | Path) -> dict:
+        raise OSError("meta boom")
+
+    def _boom_close(self: ExperimentLogger) -> None:
+        self.writer.close()
+        raise RuntimeError("close boom")
+
+    monkeypatch.setattr("landlens.tracking.write_run_metadata", _boom_meta)
+    monkeypatch.setattr(ExperimentLogger, "_close_writer_only", _boom_close)
+    with pytest.raises(RuntimeError, match="close boom"):
+        ExperimentLogger.from_config(cfg)
+
+    assert not cfg.run_dir.exists()
+    monkeypatch.undo()
+    with ExperimentLogger.from_config(cfg) as lg:
+        lg.log_scalar("train/loss", 0.1, 0)
+    assert (cfg.run_dir / "meta.json").is_file()
 
 
 def test_existing_empty_dir_refused_without_overwrite(tmp_path: Path) -> None:

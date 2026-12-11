@@ -104,20 +104,20 @@ Because the primary 36-run grid compares an ImageNet-pretrained `resnet18` (defa
   - Effect size: $\Delta_2 = \text{F1}(\text{aug-on}) - \text{F1}(\text{aug-off})$ across 18 paired runs (`model × train_fraction × seed`).
   - Null hypothesis: $H_{0,2}: \Delta_2 \le 0$.
 - **H3 (Scarcity interaction):** Both transfer-learning and data-augmentation gains grow when labeled data is scarce (`10%` vs. `100%` of training data).
-  - **H3a (Transfer-learning scarcity interaction):**
-    - Practical grid: $\Delta_{1a}(10\%) - \Delta_{1a}(100\%) > 0$.
-    - Matched pretraining control: $\Delta_{1b}(10\%) - \Delta_{1b}(100\%) > 0$ (required to claim isolated pretraining grows in value under label scarcity).
-  - **H3b (Augmentation scarcity interaction):**
-    - $\Delta_2(10\%) - \Delta_2(100\%) > 0$.
-  - Null hypotheses: $H_{0,3a}: \Delta_1(10\%) - \Delta_1(100\%) \le 0$ and $H_{0,3b}: \Delta_2(10\%) - \Delta_2(100\%) \le 0$.
+  - **H3a-grid (Practical grid transfer-learning scarcity):** $\Delta_{1a}(10\%) - \Delta_{1a}(100\%) > 0$, with null $H_{0,3a\text{-grid}}: \Delta_{1a}(10\%) - \Delta_{1a}(100\%) \le 0$.
+  - **H3a-ctrl (Matched pretraining-control scarcity):** $\Delta_{1b}(10\%) - \Delta_{1b}(100\%) > 0$, with null $H_{0,3a\text{-ctrl}}: \Delta_{1b}(10\%) - \Delta_{1b}(100\%) \le 0$.
+  - **H3b (Augmentation scarcity):** $\Delta_2(10\%) - \Delta_2(100\%) > 0$, with null $H_{0,3b}: \Delta_2(10\%) - \Delta_2(100\%) \le 0$.
 
 ### Decision Rule, Paired Bootstrap & Uncertainty Caveats
 
-- **Paired bootstrap over shared test tile IDs:** For each contrast, generate $B = 10{,}000$ bootstrap replicates by sampling the **same** $N = 4{,}050$ test tile IDs with replacement across every run contributing to that contrast. In each replicate, compute the paired macro F1 difference for each seed ($0, 1, 2$) and average across the 3 seeds to obtain a 95% percentile CI.
-- **Decision rule:** An individual hypothesis (`H1a`, `H1b`, `H2`, `H3a`, `H3b`) is considered **supported** if its mean paired gain $\Delta \ge 1.0$ percentage point ($0.010$ macro F1) **and** its 95% paired bootstrap CI excludes $0$. Overall **H3** is reported as *fully supported* if both H3a (including the matched `resnet18` control) and H3b pass, and *partially supported* if only one passes.
+- **Paired bootstrap over shared test tile IDs:** For each of the 6 pre-specified contrasts (`H1a`, `H1b`, `H2`, `H3a-grid`, `H3a-ctrl`, `H3b`), generate $B = 10{,}000$ bootstrap replicates by sampling the **same** $N = 4{,}050$ test tile IDs with replacement across every run contributing to that contrast. In each replicate, compute the paired macro F1 difference for each seed ($0, 1, 2$) and average across the 3 seeds to obtain a 95% percentile CI.
+- **Decision rule:**
+  - Each individual contrast (`H1a`, `H1b`, `H2`, `H3a-grid`, `H3a-ctrl`, `H3b`) is **supported** if its mean paired gain $\Delta \ge 1.0$ percentage point ($0.010$ macro F1) **and** its 95% paired bootstrap CI excludes $0$.
+  - **H3a** (isolated transfer-learning scarcity) is supported only when **both** `H3a-grid` and `H3a-ctrl` pass; if only `H3a-grid` passes, the scarcity gain is attributed to combined backbone/LR + pretraining rather than isolated pretraining.
+  - Overall **H3** is reported as *fully supported* if both H3a and H3b pass, and *partially supported* if only one passes.
 - **Seed-variance & multiplicity caveats:**
   - The paired bootstrap CI above is **conditional on the 3 fixed training seeds** and captures test-set sampling uncertainty only — not training-seed stochasticity. We therefore report **seed-level mean ± std and min–max range** across the 3 seeds alongside every bootstrap CI so seed-to-seed variance is transparent.
-  - Because $n = 3$ seeds is small and multiple contrasts (`H1a`, `H1b`, `H2`, `H3a`, `H3b`) are evaluated, results are framed as **exploratory effect-size estimates with uncertainty intervals** (supplemented by Holm-adjusted paired bootstrap p-values) rather than formal confirmatory significance claims.
+  - Because $n = 3$ seeds is small and 6 contrasts (`H1a`, `H1b`, `H2`, `H3a-grid`, `H3a-ctrl`, `H3b`) are evaluated, results are framed as **exploratory effect-size estimates with uncertainty intervals**, supplemented by Holm–Bonferroni adjusted one-sided paired bootstrap p-values computed across all 6 contrasts.
 
 ---
 

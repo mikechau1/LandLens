@@ -44,6 +44,7 @@ def test_round_trip_ablation_grid() -> None:
         {"data_fraction": math.nan},
         {"data_fraction": True},
         {"data_fraction": 10**400},
+        {"data_fraction": 1e308},
         {"seed": -1},
         {"seed": 2**32},
         {"seed": 1.0},

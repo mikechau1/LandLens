@@ -49,8 +49,10 @@ def fraction_to_percent(data_fraction: float) -> int:
         frac = float(data_fraction)
     except OverflowError as exc:
         raise ValueError(f"data_fraction must be finite, got {data_fraction!r}") from exc
-    if not math.isfinite(frac):
-        raise ValueError(f"data_fraction must be finite, got {data_fraction!r}")
+    if not math.isfinite(frac) or not 0.0 < frac <= 1.0:
+        raise ValueError(
+            f"data_fraction must be an integer percentage in (0, 1], got {data_fraction!r}"
+        )
     pct = round(frac * 100)
     if not 1 <= pct <= 100 or not math.isclose(frac * 100, pct, abs_tol=1e-6):
         raise ValueError(

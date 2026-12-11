@@ -469,16 +469,33 @@ def _construct_unique_mapping(
     node: yaml.MappingNode,
     deep: bool = False,
 ) -> dict[Any, Any]:
-    mapping: dict[Any, Any] = {}
-    for key_node, value_node in node.value:
+    seen_keys: set[Any] = set()
+    seen_merge = False
+    for key_node, _value_node in node.value:
+        if key_node.tag == "tag:yaml.org,2002:merge":
+            if seen_merge:
+                mark = key_node.start_mark
+                raise ConfigError(
+                    f"{mark.name}:{mark.line + 1}:{mark.column + 1}: duplicate YAML merge key '<<'"
+                )
+            seen_merge = True
+            continue
         key = loader.construct_object(key_node, deep=deep)
-        if key in mapping:
+        try:
+            is_dup = key in seen_keys
+            seen_keys.add(key)
+        except TypeError as exc:
+            mark = key_node.start_mark
+            raise ConfigError(
+                f"{mark.name}:{mark.line + 1}:{mark.column + 1}: "
+                f"unhashable YAML mapping key {key!r}"
+            ) from exc
+        if is_dup:
             mark = key_node.start_mark
             raise ConfigError(
                 f"{mark.name}:{mark.line + 1}:{mark.column + 1}: duplicate YAML key {key!r}"
             )
-        mapping[key] = loader.construct_object(value_node, deep=deep)
-    return mapping
+    return yaml.SafeLoader.construct_mapping(loader, node, deep=deep)
 
 
 _UniqueKeySafeLoader.add_constructor(

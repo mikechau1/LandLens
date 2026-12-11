@@ -1,6 +1,8 @@
 """TensorBoard experiment logging, hparams summaries, and run metadata."""
 
+import contextlib
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -130,6 +132,52 @@ def write_run_metadata(path: str | Path) -> dict[str, Any]:
     return metadata
 
 
+def _acquire_run_lock(lock_path: Path) -> int:
+    """Acquire a non-blocking exclusive OS file lock; raise FileExistsError if held."""
+    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR)
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            os.lseek(fd, 0, os.SEEK_SET)
+            if os.fstat(fd).st_size == 0:
+                os.write(fd, b"0")
+                os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        os.close(fd)
+        raise FileExistsError(
+            f"Run directory is currently locked by an active logger: {lock_path.parent}"
+        ) from exc
+    return fd
+
+
+def _release_run_lock(fd: int | None, lock_path: Path) -> None:
+    """Release an acquired OS run lock and best-effort remove the lockfile."""
+    if fd is None:
+        return
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            with contextlib.suppress(OSError):
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            with contextlib.suppress(OSError):
+                fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+        with contextlib.suppress(OSError):
+            lock_path.unlink(missing_ok=True)
+
+
 class ExperimentLogger:
     """Thin wrapper over ``SummaryWriter`` keeping scalars, hparams, and artifacts in one dir."""
 
@@ -145,32 +193,41 @@ class ExperimentLogger:
             raise ValueError(f"Refusing to use filesystem root as run_dir: {target}")
         target.parent.mkdir(parents=True, exist_ok=True)
 
-        if overwrite and target.exists():
-            if not target.is_dir():
-                raise FileExistsError(f"Run path exists and is not a directory: {target}")
-            stale = target.with_name(f".{target.name}.replacing-{uuid.uuid4().hex}")
-            try:
-                target.rename(stale)
-            except FileNotFoundError:
-                pass
-            else:
-                shutil.rmtree(stale, ignore_errors=True)
-
-        # Claim the run directory atomically so two concurrent launches cannot share a dir.
-        try:
-            target.mkdir(exist_ok=False)
-        except FileExistsError as exc:
-            raise FileExistsError(f"Run directory already exists: {target}") from exc
-
-        self._owns_dir: bool = True
+        self._lock_path: Path = target.parent / f".{target.name}.lock"
+        self._lock_fd: int | None = _acquire_run_lock(self._lock_path)
+        self._owns_dir: bool = False
         self.run_dir: Path = target
-        try:
-            self.writer: SummaryWriter = SummaryWriter(log_dir=str(target), flush_secs=flush_secs)
-        except Exception:
-            shutil.rmtree(target, ignore_errors=True)
-            raise
         self.config: Config | None = None
         self._closed: bool = False
+
+        try:
+            if overwrite and target.exists():
+                if not target.is_dir():
+                    raise FileExistsError(f"Run path exists and is not a directory: {target}")
+                stale = target.with_name(f".{target.name}.replacing-{uuid.uuid4().hex}")
+                try:
+                    target.rename(stale)
+                except FileNotFoundError:
+                    pass
+                else:
+                    shutil.rmtree(stale, ignore_errors=True)
+
+            # Claim the run directory atomically while holding the exclusive run lock.
+            try:
+                target.mkdir(exist_ok=False)
+            except FileExistsError as exc:
+                raise FileExistsError(f"Run directory already exists: {target}") from exc
+
+            self._owns_dir = True
+            self.writer: SummaryWriter = SummaryWriter(log_dir=str(target), flush_secs=flush_secs)
+        except Exception:
+            if self._owns_dir:
+                shutil.rmtree(target, ignore_errors=True)
+                self._owns_dir = False
+            _release_run_lock(self._lock_fd, self._lock_path)
+            self._lock_fd = None
+            self._closed = True
+            raise
 
     @classmethod
     def from_config(
@@ -189,9 +246,15 @@ class ExperimentLogger:
             yaml_text = yaml.safe_dump(cfg.to_dict(), sort_keys=False)
             logger.log_text("config", f"```yaml\n{yaml_text}```", step=0)
         except Exception:
-            logger.close()
-            if logger._owns_dir:
-                shutil.rmtree(logger.run_dir, ignore_errors=True)
+            try:
+                logger._close_writer_only()
+            finally:
+                if logger._owns_dir:
+                    shutil.rmtree(logger.run_dir, ignore_errors=True)
+                    logger._owns_dir = False
+                _release_run_lock(logger._lock_fd, logger._lock_path)
+                logger._lock_fd = None
+                logger._closed = True
             raise
         return logger
 
@@ -256,10 +319,18 @@ class ExperimentLogger:
     def flush(self) -> None:
         self.writer.flush()
 
-    def close(self) -> None:
+    def _close_writer_only(self) -> None:
         if not self._closed:
             self.writer.close()
-            self._closed = True
+
+    def close(self) -> None:
+        if not self._closed:
+            try:
+                self.writer.close()
+            finally:
+                _release_run_lock(self._lock_fd, self._lock_path)
+                self._lock_fd = None
+                self._closed = True
 
     def __enter__(self) -> "ExperimentLogger":
         return self
