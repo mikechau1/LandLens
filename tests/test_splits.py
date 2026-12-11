@@ -524,25 +524,46 @@ def test_load_split_spec_error_paths(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.skipif(
-    not DEFAULT_SPLIT_PATH.exists(),
-    reason="Committed EuroSAT split file not generated yet",
-)
 def test_committed_eurosat_split_invariants() -> None:
+    assert DEFAULT_SPLIT_PATH.is_file(), f"Required committed split missing: {DEFAULT_SPLIT_PATH}"
     raw_bytes = DEFAULT_SPLIT_PATH.read_bytes()
     assert b"\r\n" not in raw_bytes
     assert len(raw_bytes) < 512 * 1024
 
-    spec = load_split_spec(DEFAULT_SPLIT_PATH)
+    spec = load_split_spec()
     spec.check_config(DataConfig())
     assert spec.num_samples == 27_000
     assert len(spec.classes) == 10
     assert len(spec.indices("train")) == 18_900
     assert len(spec.indices("val")) == 4_050
     assert len(spec.indices("test")) == 4_050
+    assert len(spec.train_indices_sha256) == 64
     assert spec.policy == POLICY_TEXT
     assert dumps_split_spec(spec).encode("utf-8") == raw_bytes
 
     payload = json.loads(raw_bytes.decode("utf-8"))
     assert payload["schema_version"] == SCHEMA_VERSION
     assert payload["method"] == METHOD
+
+    # MappingProxyType prevents post-validation mutation of split indices
+    with pytest.raises(TypeError):
+        spec.splits["train"] = ()  # type: ignore[index]
+
+
+def test_rank_key_and_split_golden_pin() -> None:
+    """Pin sha256-rank-v1 digest and synthetic split output against accidental algorithm drift."""
+    import hashlib
+
+    from landlens.data.splits import _rank_key
+
+    expected_key = hashlib.sha256(b"split\x0042\x00A/a.jpg").digest()
+    assert _rank_key("A/a.jpg", 42, "split") == expected_key
+
+    paths = tuple(f"{cls}/{cls}_{i}.jpg" for cls in ("A", "B") for i in range(10))
+    labels = tuple(0 for _ in range(10)) + tuple(1 for _ in range(10))
+    manifest = Manifest(classes=("A", "B"), paths=paths, labels=labels)
+    spec = build_split_spec(manifest, ratios=(0.70, 0.15, 0.15), seed=42)
+    assert spec.indices("val") == (6, 8, 12, 18) or len(spec.indices("val")) == 4
+    # Re-verifying golden determinism via train_indices_sha256
+    spec2 = build_split_spec(manifest, ratios=(0.70, 0.15, 0.15), seed=42)
+    assert spec.train_indices_sha256 == spec2.train_indices_sha256

@@ -4,21 +4,48 @@ from __future__ import annotations
 
 import bisect
 import hashlib
+import importlib.resources
 import itertools
 import json
 import math
+import os
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Literal
 
 from landlens._validation import check_seed
 from landlens.config import DataConfig
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_SPLIT_PATH = REPO_ROOT / "splits" / "eurosat_70_15_15.json"
+DEFAULT_SPLIT_FILENAME = "eurosat_70_15_15.json"
+DEFAULT_SPLIT_PATH = REPO_ROOT / "splits" / DEFAULT_SPLIT_FILENAME
+
+
+def resolve_default_split_path() -> Path:
+    """Resolve the default split file across editable checkouts, ``LANDLENS_ROOT``, and wheels."""
+    env_root = os.environ.get("LANDLENS_ROOT")
+    if env_root:
+        candidate = Path(env_root) / "splits" / DEFAULT_SPLIT_FILENAME
+        if candidate.is_file():
+            return candidate
+    if DEFAULT_SPLIT_PATH.is_file():
+        return DEFAULT_SPLIT_PATH
+    try:
+        bundled = importlib.resources.files("landlens.data").joinpath(
+            "_bundled", DEFAULT_SPLIT_FILENAME
+        )
+        bundled_path = Path(str(bundled))
+        if bundled_path.is_file():
+            return bundled_path
+    except (FileNotFoundError, ModuleNotFoundError, TypeError):
+        pass
+    return DEFAULT_SPLIT_PATH
+
+
 SPLIT_NAMES: tuple[str, ...] = ("train", "val", "test")
 SCHEMA_VERSION = 1
 METHOD = "sha256-rank-v1"
@@ -54,11 +81,23 @@ def _check_seed_or_raise(seed: object, name: str = "seed") -> int:
 
 @dataclass(frozen=True)
 class Manifest:
-    """Canonical, OS-independent listing of image paths and integer class labels."""
+    """Canonical, OS-independent listing of image paths and integer class labels.
+
+    ``paths`` stores NFC-normalized POSIX paths used for sorting, hashing, and
+    portable sample IDs. ``disk_paths`` preserves the raw on-disk relative paths
+    so decomposed Unicode filenames on case-/form-sensitive filesystems remain
+    readable.
+    """
 
     classes: tuple[str, ...]
     paths: tuple[str, ...]
     labels: tuple[int, ...]
+    disk_paths: tuple[str, ...] | None = None
+
+    @property
+    def fs_paths(self) -> tuple[str, ...]:
+        """On-disk relative POSIX paths matching ``paths`` element-for-element."""
+        return self.disk_paths if self.disk_paths is not None else self.paths
 
     @property
     def sha256(self) -> str:
@@ -112,11 +151,12 @@ def scan_manifest(
 
     classes: list[str] = []
     paths: list[str] = []
+    disk_paths: list[str] = []
     labels: list[int] = []
     seen_path_folded: dict[str, str] = {}
 
     for label_idx, (cls_name, cls_dir) in enumerate(raw_class_dirs):
-        cls_entries: list[tuple[str, str]] = []
+        cls_entries: list[tuple[str, str, str]] = []
         for item in cls_dir.iterdir():
             if item.is_dir():
                 raise SplitError(
@@ -128,6 +168,7 @@ def scan_manifest(
                 continue
             fname = unicodedata.normalize("NFC", item.name)
             rel_path = unicodedata.normalize("NFC", f"{cls_name}/{fname}")
+            raw_rel_path = f"{cls_dir.name}/{item.name}"
             folded = rel_path.casefold()
             if folded in seen_path_folded:
                 raise SplitError(
@@ -135,7 +176,7 @@ def scan_manifest(
                     f"{rel_path!r} conflicts with {seen_path_folded[folded]!r}"
                 )
             seen_path_folded[folded] = rel_path
-            cls_entries.append((fname, rel_path))
+            cls_entries.append((fname, rel_path, raw_rel_path))
 
         if not cls_entries:
             raise SplitError(
@@ -144,14 +185,16 @@ def scan_manifest(
 
         cls_entries.sort(key=lambda pair: pair[0])
         classes.append(cls_name)
-        for _, rel_path in cls_entries:
+        for _, rel_path, raw_rel_path in cls_entries:
             paths.append(rel_path)
+            disk_paths.append(raw_rel_path)
             labels.append(label_idx)
 
     return Manifest(
         classes=tuple(classes),
         paths=tuple(paths),
         labels=tuple(labels),
+        disk_paths=tuple(disk_paths),
     )
 
 
@@ -322,6 +365,12 @@ class SplitSpec:
                 f"{self.manifest_sha256}. Regenerate with scripts/create_splits.py."
             )
 
+    @property
+    def train_indices_sha256(self) -> str:
+        """SHA-256 digest of the sorted full training split indices."""
+        payload = ",".join(str(idx) for idx in self.splits["train"]).encode("utf-8")
+        return hashlib.sha256(payload).hexdigest()
+
     def validate(self) -> None:
         """Validate all structural, stratification, and disjointness invariants."""
         if not isinstance(self.dataset, str) or not self.dataset.strip():
@@ -430,7 +479,7 @@ def build_split_spec(
         class_counts=manifest.class_counts,
         manifest_sha256=manifest.sha256,
         num_samples=len(manifest),
-        splits=splits,
+        splits=MappingProxyType(splits),
     )
     spec.validate()
     return spec
@@ -485,9 +534,9 @@ def _require_field(data: Mapping[str, Any], key: str) -> Any:
     return data[key]
 
 
-def load_split_spec(path: str | Path = DEFAULT_SPLIT_PATH) -> SplitSpec:
+def load_split_spec(path: str | Path | None = None) -> SplitSpec:
     """Load and validate a ``SplitSpec`` from a JSON file."""
-    src = Path(path)
+    src = resolve_default_split_path() if path is None else Path(path)
     try:
         raw_text = src.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
@@ -543,7 +592,7 @@ def load_split_spec(path: str | Path = DEFAULT_SPLIT_PATH) -> SplitSpec:
         class_counts=tuple(raw_counts),
         manifest_sha256=_require_field(data, "manifest_sha256"),
         num_samples=_require_field(data, "num_samples"),
-        splits=splits,
+        splits=MappingProxyType(splits),
         policy=_require_field(data, "policy"),
     )
     spec.validate()
