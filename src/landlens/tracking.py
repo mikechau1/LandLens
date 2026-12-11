@@ -4,6 +4,7 @@ import json
 import platform
 import shutil
 import subprocess
+import uuid
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -140,19 +141,34 @@ class ExperimentLogger:
         flush_secs: int = 30,
     ) -> None:
         target = Path(run_dir)
-        if target.exists():
+        if target == target.parent:
+            raise ValueError(f"Refusing to use filesystem root as run_dir: {target}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+
+        if overwrite and target.exists():
             if not target.is_dir():
                 raise FileExistsError(f"Run path exists and is not a directory: {target}")
-            if any(target.iterdir()):
-                if overwrite:
-                    shutil.rmtree(target)
-                else:
-                    raise FileExistsError(
-                        f"Run directory already exists and is non-empty: {target}"
-                    )
-        target.mkdir(parents=True, exist_ok=True)
+            stale = target.with_name(f".{target.name}.replacing-{uuid.uuid4().hex}")
+            try:
+                target.rename(stale)
+            except FileNotFoundError:
+                pass
+            else:
+                shutil.rmtree(stale, ignore_errors=True)
+
+        # Claim the run directory atomically so two concurrent launches cannot share a dir.
+        try:
+            target.mkdir(exist_ok=False)
+        except FileExistsError as exc:
+            raise FileExistsError(f"Run directory already exists: {target}") from exc
+
+        self._owns_dir: bool = True
         self.run_dir: Path = target
-        self.writer: SummaryWriter = SummaryWriter(log_dir=str(target), flush_secs=flush_secs)
+        try:
+            self.writer: SummaryWriter = SummaryWriter(log_dir=str(target), flush_secs=flush_secs)
+        except Exception:
+            shutil.rmtree(target, ignore_errors=True)
+            raise
         self.config: Config | None = None
         self._closed: bool = False
 
@@ -174,6 +190,8 @@ class ExperimentLogger:
             logger.log_text("config", f"```yaml\n{yaml_text}```", step=0)
         except Exception:
             logger.close()
+            if logger._owns_dir:
+                shutil.rmtree(logger.run_dir, ignore_errors=True)
             raise
         return logger
 
@@ -217,6 +235,8 @@ class ExperimentLogger:
             for k, v in metrics.items()
         }
         source = DEFAULT_DISCRETE_DOMAINS if discrete_domains is None else discrete_domains
+        # Only attach discrete domains when the logged value matches both type and allowed set;
+        # out-of-grid values (e.g. an exploratory train_fraction) fall back to continuous display.
         domains = {
             k: list(v)
             for k, v in source.items()

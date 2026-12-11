@@ -183,3 +183,60 @@ def test_with_overrides_does_not_mutate() -> None:
     assert updated.seed == 7
     assert updated.train.epochs == 5
     assert updated.logging.tag == "quick"
+
+
+def test_duplicate_yaml_keys_rejected(tmp_path: Path) -> None:
+    top_dup = tmp_path / "top_dup.yaml"
+    top_dup.write_text("seed: 1\nseed: 2\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match=r"duplicate YAML key 'seed'"):
+        load_config(top_dup)
+
+    nested_dup = tmp_path / "nested_dup.yaml"
+    nested_dup.write_text("optimizer:\n  lr: 1.0e-3\n  lr: 3.0e-4\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match=r":3:.*duplicate YAML key 'lr'"):
+        load_config(nested_dup)
+
+
+def test_base_child_override_allowed_with_unique_key_loader(tmp_path: Path) -> None:
+    parent = tmp_path / "parent.yaml"
+    child = tmp_path / "child.yaml"
+    parent.write_text("seed: 1\noptimizer: {lr: 1.0e-3}\n", encoding="utf-8")
+    child.write_text("_base_: parent.yaml\nseed: 2\noptimizer: {lr: 3.0e-4}\n", encoding="utf-8")
+    cfg = load_config(child)
+    assert cfg.seed == 2
+    assert cfg.optimizer.lr == pytest.approx(3e-4)
+
+
+def test_oversized_integer_rejected_as_config_error(configs_dir: Path) -> None:
+    huge = "9" * 400
+    with pytest.raises(ConfigError, match="finite float"):
+        load_config(configs_dir / "base.yaml", overrides=[f"optimizer.lr={huge}"])
+    with pytest.raises(ConfigError, match="finite float"):
+        load_config(configs_dir / "base.yaml", overrides=[f"data.train_fraction={huge}"])
+
+
+@pytest.mark.parametrize("reserved", ["con", "nul", "prn", "aux", "com1", "lpt9"])
+def test_windows_reserved_experiment_name_rejected(configs_dir: Path, reserved: str) -> None:
+    with pytest.raises(ConfigError, match="reserved Windows device name"):
+        load_config(configs_dir / "base.yaml", overrides=[f"logging.experiment={reserved}"])
+
+
+def test_eurosat_num_classes_must_be_10(configs_dir: Path) -> None:
+    with pytest.raises(ConfigError, match="must be 10"):
+        load_config(configs_dir / "base.yaml", overrides=["model.num_classes=5"])
+
+
+def test_null_section_and_unknown_section_rejected(tmp_path: Path, configs_dir: Path) -> None:
+    null_sec = tmp_path / "null_sec.yaml"
+    null_sec.write_text("augmentation: null\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="expected a mapping"):
+        load_config(null_sec)
+    with pytest.raises(ConfigError, match="unknown key"):
+        load_config(configs_dir / "base.yaml", overrides=["foo.bar=1"])
+
+
+def test_absolute_base_path_loads(tmp_path: Path, configs_dir: Path) -> None:
+    base_abs = (configs_dir / "base.yaml").resolve()
+    child = tmp_path / "abs_child.yaml"
+    child.write_text(f"_base_: {base_abs.as_posix()}\nseed: 9\n", encoding="utf-8")
+    assert load_config(child).seed == 9

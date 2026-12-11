@@ -13,6 +13,10 @@ mlruns/
 *.safetensors
 *.npz
 *.tfevents.*
+*.zip
+*.tif
+*.tiff
+*.h5
 
 # --- Python ---
 __pycache__/
@@ -45,3 +49,4 @@ Thumbs.db
 # --- Secrets ---
 .env
 .env.*
+!.env.example

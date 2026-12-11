@@ -94,3 +94,17 @@ def test_seeded_loader_kwargs_keys() -> None:
     assert set(kwargs.keys()) == {"worker_init_fn", "generator"}
     assert kwargs["worker_init_fn"] is seed_worker
     assert isinstance(kwargs["generator"], torch.Generator)
+
+
+@pytest.mark.gpu
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA device")
+def test_set_seed_reproduces_cuda_draws() -> None:
+    set_seed(5)
+    a = torch.rand(8, device="cuda")
+    set_seed(5)
+    b = torch.rand(8, device="cuda")
+    set_seed(6)
+    c = torch.rand(8, device="cuda")
+
+    assert torch.equal(a, b)
+    assert not torch.equal(a, c)

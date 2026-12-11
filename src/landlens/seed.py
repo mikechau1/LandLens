@@ -16,8 +16,9 @@ def set_seed(seed: int, deterministic: bool = True) -> int:
     """Seed Python, NumPy and PyTorch (CPU + all CUDA devices) and set determinism flags.
 
     Notes:
-        * ``PYTHONHASHSEED`` only affects *child* processes (e.g. spawned DataLoader
-          workers); hash randomisation of the current interpreter is fixed at startup.
+        * ``PYTHONHASHSEED`` only affects spawned child processes (``spawn`` start
+          method only; ``fork`` workers inherit the parent's hash seed). Hash
+          randomisation of the current interpreter is fixed at startup.
         * ``CUBLAS_WORKSPACE_CONFIG`` must be set before the first cuBLAS call to make
           CUDA matmuls deterministic; we ``setdefault`` it so a user value wins. Call
           ``set_seed`` at the very start of a run, before any CUDA work.

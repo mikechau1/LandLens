@@ -1,4 +1,9 @@
-"""Run-naming convention: {model}_aug-{on|off}_frac-{pct}_seed-{n}[_tag-{tag}]."""
+"""Run-naming convention: {model}_aug-{on|off}_frac-{pct}_seed-{n}[_tag-{tag}].
+
+The standard 36-run ablation grid uses ``frac`` in ``{10, 50, 100}`` (``ABLATION_FRACTIONS``),
+while ``format_run_name`` and ``parse_run_name`` accept any integer percentage in ``[1, 100]``
+to support tuning and exploratory runs.
+"""
 
 import itertools
 import math
@@ -9,10 +14,11 @@ from typing import NamedTuple
 from landlens._validation import check_seed
 
 MODEL_SLUG_RE = re.compile(r"^[a-z0-9]+$")
-TAG_RE = re.compile(r"^[a-z0-9][a-z0-9.-]*$")
+# Disallow trailing '.' or '-' so tag-suffixed run directory names remain safe on Windows.
+TAG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$")
 RUN_NAME_RE = re.compile(
     r"^(?P<model>[a-z0-9]+)_aug-(?P<aug>on|off)_frac-(?P<frac>100|[1-9][0-9]?)"
-    r"_seed-(?P<seed>0|[1-9][0-9]*)(?:_tag-(?P<tag>[a-z0-9][a-z0-9.-]*))?$"
+    r"_seed-(?P<seed>0|[1-9][0-9]*)(?:_tag-(?P<tag>[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?))?$"
 )
 
 ABLATION_MODELS: tuple[str, ...] = ("smallcnn", "resnet18")
@@ -39,10 +45,14 @@ def fraction_to_percent(data_fraction: float) -> int:
     """Convert ``data_fraction`` (e.g. 0.1 -> 10). Must be finite, in (0, 1], and an integer %."""
     if isinstance(data_fraction, bool) or not isinstance(data_fraction, int | float):
         raise ValueError(f"data_fraction must be a number, got {data_fraction!r}")
-    if not math.isfinite(data_fraction):
+    try:
+        frac = float(data_fraction)
+    except OverflowError as exc:
+        raise ValueError(f"data_fraction must be finite, got {data_fraction!r}") from exc
+    if not math.isfinite(frac):
         raise ValueError(f"data_fraction must be finite, got {data_fraction!r}")
-    pct = round(data_fraction * 100)
-    if not 1 <= pct <= 100 or not math.isclose(data_fraction * 100, pct, abs_tol=1e-6):
+    pct = round(frac * 100)
+    if not 1 <= pct <= 100 or not math.isclose(frac * 100, pct, abs_tol=1e-6):
         raise ValueError(
             f"data_fraction must be an integer percentage in (0, 1], got {data_fraction!r}"
         )

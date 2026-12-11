@@ -1,5 +1,10 @@
-# One cell of the 36-run grid. Generate the rest via overrides, e.g.
+# One cell of the 36-run grid.
+# Select the model architecture via `_base_` (`smallcnn.yaml` or `resnet18.yaml`),
+# NOT via `-o model.name=...`, so `model.pretrained` and the model's default `optimizer.lr`
+# stay consistent. Vary the other grid dimensions with overrides, e.g.:
 #   -o augmentation.enabled=false -o data.train_fraction=0.1 -o seed=2
+# For non-grid runs (e.g. hyperparameter tuning or resnet18 from scratch), always set
+# a distinct `logging.tag` or `logging.experiment` so run/checkpoint paths never collide.
 _base_: resnet18.yaml
 seed: 1
 augmentation:

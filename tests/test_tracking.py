@@ -131,3 +131,43 @@ def test_close_is_idempotent(tmp_path: Path) -> None:
     lg = ExperimentLogger(tmp_path / "idempotent")
     lg.close()
     lg.close()
+
+
+def test_competing_loggers_cannot_claim_same_dir(tmp_path: Path) -> None:
+    run_dir = tmp_path / "race_run"
+    with ExperimentLogger(run_dir) as first:
+        first.log_scalar("train/loss", 0.5, 0)
+        with pytest.raises(FileExistsError):
+            ExperimentLogger(run_dir)
+
+
+def test_existing_empty_dir_refused_without_overwrite(tmp_path: Path) -> None:
+    run_dir = tmp_path / "empty_existing"
+    run_dir.mkdir()
+    with pytest.raises(FileExistsError):
+        ExperimentLogger(run_dir)
+
+
+def test_from_config_failure_cleans_up_partial_dir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg = Config().with_overrides(
+        f"logging.runs_dir={tmp_path.as_posix()}/runs",
+        "logging.experiment=retry",
+    )
+
+    def _boom(_path: str | Path) -> dict:
+        raise OSError("simulated metadata write failure")
+
+    monkeypatch.setattr("landlens.tracking.write_run_metadata", _boom)
+    with pytest.raises(OSError, match="simulated metadata write failure"):
+        ExperimentLogger.from_config(cfg)
+
+    assert not cfg.run_dir.exists()
+
+    # After the transient failure clears, a normal retry (without overwrite=True) succeeds.
+    monkeypatch.undo()
+    with ExperimentLogger.from_config(cfg) as lg:
+        lg.log_scalar("train/loss", 1.0, 0)
+    assert (cfg.run_dir / "meta.json").is_file()

@@ -40,6 +40,7 @@ def _run(
         batch_size=cfg.train.batch_size,
         shuffle=True,
         num_workers=num_workers,
+        multiprocessing_context="spawn" if num_workers > 0 else None,
         **seeded_loader_kwargs(cfg.seed),
     )
     images, labels = next(iter(loader))
@@ -66,6 +67,7 @@ def test_same_config_and_seed_identical_first_batch_and_weights(
         assert torch.equal(a[0][key], b[0][key]), key
     assert torch.equal(a[1], b[1])
     assert torch.equal(a[2], b[2])
+    # Exact scalar equality holds on CPU; CUDA runs may require a tight tolerance.
     assert a[3] == b[3]
 
 

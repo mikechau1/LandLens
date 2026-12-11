@@ -81,30 +81,43 @@ Given a single 64×64 RGB Sentinel-2 satellite tile, predict its land-use class 
 
 > **RQ:** How much do transfer learning and data augmentation improve land-use classification, and does their value grow when labeled data is scarce?
 
-### Definitions
+### Evaluation & Selection Protocol (Zero Test-Set Leakage)
 
 - A **cell** is one combination of `(model, augmentation, train_fraction)`.
-- Every comparison uses **held-out test-set macro F1** and is **paired** by random seed (`0, 1, 2`) and all other experimental factors.
+- **Strict split separation:**
+  - All model/configuration selection, hyperparameter tuning (learning rate × batch size), post-hoc temperature scaling, and `"unsure"` threshold ($\tau$) selection are performed **strictly on the validation split** (`4,050` tiles).
+  - All modeling, tuning, and calibration choices are **frozen before touching the held-out test split** (`4,050` tiles).
+  - The held-out test split is evaluated **once** at the end for final unbiased reporting of (a) the pre-specified ablation contrasts below across the frozen ablation checkpoints and (b) the final tuned and calibrated model. Test-set scores never feed back into configuration selection or tuning.
+- Every hypothesis contrast uses **held-out test-set macro F1** and is **paired** by random seed (`0, 1, 2`) and all other experimental factors.
 
 ### Testable Hypotheses
 
-- **H1 (Transfer learning gain):** Fine-tuning an ImageNet-pretrained ResNet-18 outperforms a compact CNN trained from scratch (`smallcnn`).
-  - Effect size: $\Delta_1 = \text{F1}(\text{resnet18}) - \text{F1}(\text{smallcnn})$ across 18 paired runs (`augmentation × train_fraction × seed`).
-  - Null hypothesis: $H_{0,1}: \Delta_1 \le 0$.
-- **H2 (Data augmentation gain):** Enabling random horizontal flips, vertical flips, and 90° rotations improves classification over unaugmented training.
+Because the primary 36-run grid compares an ImageNet-pretrained `resnet18` (default LR `3e-4`) against a compact `smallcnn` trained from scratch (default LR `1e-3`), that grid bundles pretraining with backbone capacity and learning rate. To preserve both the proposal's practical comparison and clean causal attribution, H1 and H3a are evaluated with an explicit **matched pretraining-isolation control**:
+
+- **H1a (Primary practical contrast — 36-run grid):** Fine-tuning an ImageNet-pretrained `resnet18` outperforms a compact `smallcnn` trained from scratch.
+  - Effect size: $\Delta_{1a} = \text{F1}(\text{resnet18, pretrained}) - \text{F1}(\text{smallcnn, scratch})$ across 18 paired runs (`augmentation × train_fraction × seed`).
+  - *Internal-validity note:* $\Delta_{1a}$ measures the combined gain of adopting an ImageNet-pretrained ResNet-18 over a compact from-scratch CNN (pretraining + architecture + learning rate).
+- **H1b (Isolated transfer-learning control — 6 control runs):** Under a **matched `resnet18` architecture and identical training protocol/hyperparameters**, ImageNet pretraining outperforms random initialization (`pretrained: false`, logged under `experiment: ablation_control` with `_tag-scratch` so run paths never collide).
+  - Effect size: $\Delta_{1b} = \text{F1}(\text{resnet18, pretrained}) - \text{F1}(\text{resnet18, scratch})$ paired across 3 seeds at `10%` and `100%` training data (`aug-on`).
+  - Null hypotheses: $H_{0,1a}: \Delta_{1a} \le 0$ and $H_{0,1b}: \Delta_{1b} \le 0$.
+- **H2 (Data augmentation gain — 36-run grid):** Enabling random horizontal flips, vertical flips, and 90° rotations improves classification over unaugmented training.
   - Effect size: $\Delta_2 = \text{F1}(\text{aug-on}) - \text{F1}(\text{aug-off})$ across 18 paired runs (`model × train_fraction × seed`).
   - Null hypothesis: $H_{0,2}: \Delta_2 \le 0$.
-- **H3 (Scarcity interaction):** Both transfer learning and data augmentation yield larger gains when labeled data is scarce (10% vs. 100% of training data).
-  - Difference-in-differences:
-    - $\Delta_1(10\%) - \Delta_1(100\%) > 0$
-    - $\Delta_2(10\%) - \Delta_2(100\%) > 0$
+- **H3 (Scarcity interaction):** Both transfer-learning and data-augmentation gains grow when labeled data is scarce (`10%` vs. `100%` of training data).
+  - **H3a (Transfer-learning scarcity interaction):**
+    - Practical grid: $\Delta_{1a}(10\%) - \Delta_{1a}(100\%) > 0$.
+    - Matched pretraining control: $\Delta_{1b}(10\%) - \Delta_{1b}(100\%) > 0$ (required to claim isolated pretraining grows in value under label scarcity).
+  - **H3b (Augmentation scarcity interaction):**
+    - $\Delta_2(10\%) - \Delta_2(100\%) > 0$.
   - Null hypotheses: $H_{0,3a}: \Delta_1(10\%) - \Delta_1(100\%) \le 0$ and $H_{0,3b}: \Delta_2(10\%) - \Delta_2(100\%) \le 0$.
 
-### Decision Rule & Power Caveat
+### Decision Rule, Paired Bootstrap & Uncertainty Caveats
 
-- A hypothesis is considered **supported** if the mean paired gain $\Delta \ge 1.0$ percentage point ($0.010$ macro F1) **and** the 95% bootstrap confidence interval (computed by resampling test-set predictions within each run and aggregating across the 3 seeds) excludes $0$.
-- All cell results are additionally reported as **mean ± std** across the 3 seeds.
-- **Statistical power caveat:** With 3 seeds per cell, seed-level sample size is small. Findings are therefore presented as effect sizes with uncertainty intervals rather than formal asymptotic significance claims.
+- **Paired bootstrap over shared test tile IDs:** For each contrast, generate $B = 10{,}000$ bootstrap replicates by sampling the **same** $N = 4{,}050$ test tile IDs with replacement across every run contributing to that contrast. In each replicate, compute the paired macro F1 difference for each seed ($0, 1, 2$) and average across the 3 seeds to obtain a 95% percentile CI.
+- **Decision rule:** An individual hypothesis (`H1a`, `H1b`, `H2`, `H3a`, `H3b`) is considered **supported** if its mean paired gain $\Delta \ge 1.0$ percentage point ($0.010$ macro F1) **and** its 95% paired bootstrap CI excludes $0$. Overall **H3** is reported as *fully supported* if both H3a (including the matched `resnet18` control) and H3b pass, and *partially supported* if only one passes.
+- **Seed-variance & multiplicity caveats:**
+  - The paired bootstrap CI above is **conditional on the 3 fixed training seeds** and captures test-set sampling uncertainty only — not training-seed stochasticity. We therefore report **seed-level mean ± std and min–max range** across the 3 seeds alongside every bootstrap CI so seed-to-seed variance is transparent.
+  - Because $n = 3$ seeds is small and multiple contrasts (`H1a`, `H1b`, `H2`, `H3a`, `H3b`) are evaluated, results are framed as **exploratory effect-size estimates with uncertainty intervals** (supplemented by Holm-adjusted paired bootstrap p-values) rather than formal confirmatory significance claims.
 
 ---
 
@@ -118,10 +131,11 @@ Given a single 64×64 RGB Sentinel-2 satellite tile, predict its land-use class 
 | Random seed | `0`, `1`, `2` | 3 |
 | **Total ablation runs** | $2 \times 2 \times 3 \times 3$ | **36** |
 
-- **Fixed stratified split:** 70% train / 15% validation / 15% test (`18,900 / 4,050 / 4,050` tiles), stratified by class using `split_seed = 42`. The test split is held out untouched for final evaluation.
+- **Fixed stratified split:** 70% train / 15% validation / 15% test (`18,900 / 4,050 / 4,050` tiles), stratified by class using `split_seed = 42`. The test split is held out untouched until all model selection, tuning, and calibration choices are frozen.
+- **Matched pretraining control:** 6 additional runs (`resnet18`, `pretrained: false`, `aug-on`, `10%` and `100%`, seeds `0, 1, 2`, matched hyperparameters) logged under `experiment: ablation_control` with `_tag-scratch` to isolate pretraining from architecture and learning rate for H1b and H3a.
 - **Nested training subsets:** The 10%, 50%, and 100% subsets are stratified subsets of the training split only and nested (`10% ⊂ 50% ⊂ 100%`) so fractions are directly comparable.
-- **Logging & naming:** Every run is defined by a YAML config, seeded deterministically, and logged to TensorBoard under `runs/<experiment>/{model}_aug-{on|off}_frac-{10|50|100}_seed-{n}[_tag-{tag}]/`.
-- **Hyperparameter tuning:** After analyzing the 36 ablation runs, a focused grid over learning rate (`{1e-4, 3e-4, 1e-3}`) × batch size (`{32, 64, 128}`) is run on the winning configuration, selecting strictly by validation macro F1.
+- **Logging & naming:** Every run is defined by a YAML config, seeded deterministically, and logged to TensorBoard under `runs/<experiment>/{model}_aug-{on|off}_frac-{pct}_seed-{n}[_tag-{tag}]/`.
+- **Hyperparameter tuning (validation-only):** Select the winning setup from **validation** macro F1 across the ablation runs, then run a focused grid over learning rate (`{1e-4, 3e-4, 1e-3}`) × batch size (`{32, 64, 128}`), selecting strictly by **validation** macro F1 before freezing the final model and running the one-time test evaluation.
 
 ---
 
@@ -129,14 +143,14 @@ Given a single 64×64 RGB Sentinel-2 satellite tile, predict its land-use class 
 
 ### 8.1 Published EuroSAT RGB Baselines (Helber et al., 2019)
 
-In the EuroSAT RGB benchmark comparison (Helber et al., 2019; arXiv:1709.00029, IEEE JSTARS, DOI `10.1109/JSTARS.2019.2918242`, evaluated on an 80/20 train/test split with ILSVRC-2012 pretrained CNNs):
+In **Table III** of Helber et al. (2019; arXiv:1709.00029, IEEE JSTARS, DOI `10.1109/JSTARS.2019.2918242`, evaluated on EuroSAT RGB with an 80/20 train/test split and ILSVRC-2012 pretrained CNNs):
 
-- **ResNet-50 (RGB, 80/20 split):** **98.57%** overall classification accuracy.
-- **GoogLeNet (RGB, 80/20 split):** **98.18%** overall classification accuracy.
+- **ResNet-50 (RGB, 80/20 split, Table III):** **98.57%** overall classification accuracy.
+- **GoogLeNet (RGB, 80/20 split, Table III):** **98.18%** overall classification accuracy.
 
-The paper also evaluates shallower/traditional baselines and varying train/test ratios, showing that pretrained deep CNNs substantially outperform shallow models on EuroSAT.
+The paper also evaluates shallower/traditional baselines and lower train/test split ratios (relevant context for H3), showing that pretrained deep CNNs substantially outperform shallow models on EuroSAT.
 
-**Methodological differences vs. LandLens:** Helber et al. report overall accuracy on an 80% training split using larger backbones (ResNet-50, GoogLeNet). LandLens reports **macro F1** (very close to accuracy here given mild class imbalance) on a **70%** training split (reserving 15% for validation and 15% for test) using lighter backbones (`resnet18`, `smallcnn`) suited to fast CPU inference.
+**Methodological differences vs. LandLens:** Helber et al. report overall accuracy on an 80% training split using larger backbones (ResNet-50, GoogLeNet). LandLens sets **0.970 macro F1** as a *project target* informed by those published accuracy benchmarks — not directly equivalent to accuracy — while accounting for our 70/15/15 split, lighter backbones (`resnet18`, `smallcnn`) suited to fast CPU inference, and equal per-class weighting under macro F1.
 
 ### 8.2 Model Performance Targets (Held-Out Test Set, Mean over 3 Seeds)
 
@@ -203,7 +217,7 @@ Measured on CPU-only serving hardware (2 vCPU host, 64×64 RGB tile input):
 - **Compute:** Local development uses a single NVIDIA GeForce RTX 2070 (8 GB VRAM); GitHub Actions CI runs CPU-only Linux (`ubuntu-latest`). The 36-run ablation is budgeted at ≤ 3 GPU-hours total (to be benchmarked during M3 sanity checks).
 - **Time & budget:** Individual student project targeting free or low-cost web hosting and on-demand cloud GPU tiers with strict runtime/budget guardrails.
 - **Input resolution:** Native EuroSAT tiles are 64×64 px, whereas torchvision's ImageNet ResNet-18 was pretrained at 224×224 px. Whether to classify at native 64×64 or upsample (and its impact on accuracy, CPU latency, and Grad-CAM spatial resolution) will be decided and documented in M3-02.
-- **Data & licensing:** EuroSAT is MIT-licensed; outputs using Sentinel-2 imagery must include Copernicus attribution (*"Contains modified Copernicus Sentinel data"*). The ~30 Google Maps screenshots are used strictly for internal/academic out-of-distribution evaluation under Google Maps terms, with attribution and no bulk dataset redistribution.
+- **Data & licensing:** EuroSAT is MIT-licensed; outputs using Sentinel-2 imagery must include Copernicus attribution (*"Contains modified Copernicus Sentinel data"*). For the external OOD check (M5-05), Google Maps / Google Earth Additional Terms restrict copying, downloading, and derivative use unless covered by Google's permissions or applicable law; before collecting or publishing any screenshots in M5-05, verify compliance with Google's permission guidelines (or substitute openly licensed non-EuroSAT imagery such as non-European Sentinel-2 tiles, USGS NAIP, or OpenAerialMap under public-domain / CC-BY terms if figures will be published).
 
 ---
 

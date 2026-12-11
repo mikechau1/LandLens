@@ -43,12 +43,15 @@ def test_round_trip_ablation_grid() -> None:
         {"data_fraction": 0.333},
         {"data_fraction": math.nan},
         {"data_fraction": True},
+        {"data_fraction": 10**400},
         {"seed": -1},
         {"seed": 2**32},
         {"seed": 1.0},
         {"tag": "A"},
         {"tag": "a_b"},
         {"tag": "-a"},
+        {"tag": "v1."},
+        {"tag": "v1-"},
     ],
 )
 def test_format_run_name_rejects_invalid(kwargs: dict) -> None:
@@ -70,6 +73,8 @@ def test_format_run_name_rejects_invalid(kwargs: dict) -> None:
         "resnet18_aug-on_frac-0_seed-0",
         "resnet18_aug-on_frac-100_seed-01",
         "resnet18_aug-on_frac-101_seed-0",
+        "resnet18_aug-on_frac-100_seed-0_tag-v1.",
+        "resnet18_aug-on_frac-100_seed-0_tag-v1-",
         "garbage",
     ],
 )

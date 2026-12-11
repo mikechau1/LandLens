@@ -38,8 +38,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     print(yaml.safe_dump(cfg.to_dict(), sort_keys=False), end="")
-    print(f"run_name: {cfg.run_name}")
-    print(f"run_dir: {cfg.run_dir}")
+    print(f"# run_name: {cfg.run_name}")
+    print(f"# run_dir: {cfg.run_dir}")
     return 0
 
 

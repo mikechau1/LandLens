@@ -2,7 +2,6 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -36,13 +35,13 @@ jobs:
 
       - name: Verify CPU torch & package import
         run: |
-          uv run python -c "import landlens, torch; assert not torch.cuda.is_available(); assert '+cpu' in torch.__version__, torch.__version__; print(landlens.__version__, torch.__version__)"
+          uv run --no-sync python -c "import landlens, torch; assert not torch.cuda.is_available(); assert '+cpu' in torch.__version__, torch.__version__; print(landlens.__version__, torch.__version__)"
 
       - name: Ruff lint
-        run: uv run ruff check --output-format=github .
+        run: uv run --no-sync ruff check --output-format=github .
 
       - name: Ruff format check
-        run: uv run ruff format --check --diff .
+        run: uv run --no-sync ruff format --check --diff .
 
       - name: Cache pre-commit envs
         uses: actions/cache@v4
@@ -51,9 +50,9 @@ jobs:
           key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
 
       - name: Hygiene hooks (ruff already run above)
-        run: uv run pre-commit run --all-files --show-diff-on-failure
+        run: uv run --no-sync pre-commit run --all-files --show-diff-on-failure
         env:
           SKIP: ruff,ruff-format
 
       - name: Tests
-        run: uv run pytest --cov=landlens --cov-report=term-missing
+        run: uv run --no-sync pytest --cov=landlens --cov-report=term-missing

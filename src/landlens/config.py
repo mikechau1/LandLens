@@ -20,9 +20,15 @@ BASE_KEY = "_base_"
 
 _DEVICE_RE = re.compile(r"^(auto|cpu|cuda(:\d+)?)$")
 _EXPERIMENT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {"con", "prn", "aux", "nul"}
+    | {f"com{i}" for i in range(1, 10)}
+    | {f"lpt{i}" for i in range(1, 10)}
+)
 
 _VALID_MODELS = ("smallcnn", "resnet18")
 _VALID_DATASETS = ("eurosat_rgb",)
+_DATASET_NUM_CLASSES: dict[str, int] = {"eurosat_rgb": 10}
 _VALID_NORMALIZATIONS = ("train_stats", "imagenet")
 _VALID_OPTIMIZERS = ("adamw", "adam", "sgd")
 _VALID_SCHEDULERS = ("none", "cosine", "step")
@@ -53,9 +59,14 @@ def _check_float(
     max_value: float | None = None,
     max_exclusive: bool = False,
 ) -> float:
-    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, int | float):
         _fail(path, f"expected a finite float, got {value!r}")
-    val = float(value)
+    try:
+        val = float(value)
+    except OverflowError:
+        _fail(path, f"expected a finite float, got {value!r}")
+    if not math.isfinite(val):
+        _fail(path, f"expected a finite float, got {value!r}")
     if min_value is not None:
         if min_exclusive and not val > min_value:
             _fail(path, f"must be > {min_value}, got {value!r}")
@@ -270,6 +281,11 @@ class LoggingConfig:
                 "logging.experiment",
                 f"must match {_EXPERIMENT_RE.pattern}, got {self.experiment!r}",
             )
+        if self.experiment.lower() in _WINDOWS_RESERVED_NAMES:
+            _fail(
+                "logging.experiment",
+                f"{self.experiment!r} is a reserved Windows device name",
+            )
         if self.tag is not None and (
             not isinstance(self.tag, str) or not TAG_RE.fullmatch(self.tag)
         ):
@@ -306,6 +322,13 @@ class Config:
         _check_seed_field(self.seed, "seed")
         if not isinstance(self.deterministic, bool):
             _fail("deterministic", f"expected bool, got {self.deterministic!r}")
+        expected_classes = _DATASET_NUM_CLASSES.get(self.data.dataset)
+        if expected_classes is not None and self.model.num_classes != expected_classes:
+            _fail(
+                "model.num_classes",
+                f"must be {expected_classes} for dataset {self.data.dataset!r}, "
+                f"got {self.model.num_classes!r}",
+            )
 
     @property
     def run_name(self) -> str:
@@ -385,7 +408,7 @@ def _coerce(value: Any, tp: Any, path: str) -> Any:
             _fail(path, f"expected float, got {value!r}")
         try:
             result = float(value) if isinstance(value, int | float | str) else None
-        except ValueError:
+        except (ValueError, OverflowError):
             result = None
         if result is None or not math.isfinite(result):
             _fail(path, f"expected a finite float, got {value!r}")
@@ -437,6 +460,42 @@ def deep_merge(base: Mapping[str, Any], override: Mapping[str, Any]) -> dict[str
     return merged
 
 
+class _UniqueKeySafeLoader(yaml.SafeLoader):
+    """YAML SafeLoader that rejects duplicate mapping keys with line/column diagnostics."""
+
+
+def _construct_unique_mapping(
+    loader: _UniqueKeySafeLoader,
+    node: yaml.MappingNode,
+    deep: bool = False,
+) -> dict[Any, Any]:
+    mapping: dict[Any, Any] = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if key in mapping:
+            mark = key_node.start_mark
+            raise ConfigError(
+                f"{mark.name}:{mark.line + 1}:{mark.column + 1}: duplicate YAML key {key!r}"
+            )
+        mapping[key] = loader.construct_object(value_node, deep=deep)
+    return mapping
+
+
+_UniqueKeySafeLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
+    _construct_unique_mapping,
+)
+
+
+def _safe_load_unique(text: str, source_name: str) -> Any:
+    loader = _UniqueKeySafeLoader(text)
+    loader.name = source_name
+    try:
+        return loader.get_single_data()
+    finally:
+        loader.dispose()
+
+
 def _load_raw_yaml_chain(path: Path, seen: tuple[Path, ...]) -> dict[str, Any]:
     resolved = path.resolve()
     if resolved in seen:
@@ -447,7 +506,7 @@ def _load_raw_yaml_chain(path: Path, seen: tuple[Path, ...]) -> dict[str, Any]:
     except OSError as exc:
         raise ConfigError(f"cannot read config file {resolved}: {exc}") from exc
     try:
-        loaded = yaml.safe_load(text)
+        loaded = _safe_load_unique(text, str(resolved))
     except yaml.YAMLError as exc:
         raise ConfigError(f"invalid YAML in {resolved}: {exc}") from exc
     if loaded is None:
@@ -478,7 +537,9 @@ def apply_overrides(data: Mapping[str, Any], overrides: Sequence[str]) -> dict[s
     """Apply dotted ``key=value`` overrides to a deep copy of ``data``.
 
     Note: values are parsed with ``yaml.safe_load`` (YAML 1.1), where unquoted
-    ``on``, ``off``, ``yes``, and ``no`` load as booleans.
+    ``on``, ``off``, ``yes``, and ``no`` load as booleans, and numeric-looking
+    strings such as ``10`` load as ints. Quote them when targeting a string
+    field (e.g. ``logging.tag="'10'"``).
     """
     result: dict[str, Any] = copy.deepcopy(dict(data))
     for item in overrides:
