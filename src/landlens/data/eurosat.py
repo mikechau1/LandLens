@@ -236,6 +236,9 @@ def _sha256_file(path: Path) -> str:
 def _inspect_image(path: Path) -> tuple[int, int, str]:
     """Decode and verify a JPEG tile with PIL, returning ``(width, height, mode)``."""
     with Image.open(path) as img:
+        fmt = img.format
+        if fmt != "JPEG":
+            raise ValueError(f"Expected JPEG image format, got {fmt!r}")
         img.verify()
     with Image.open(path) as img:
         img.load()
@@ -349,6 +352,7 @@ def _inspect_dataset(
         and not extra_dirs
         and not extra_files
         and not corrupt
+        and not count_mismatches
         and records
     ):
         ds = torchvision.datasets.EuroSAT(root=str(root_path), download=False)
@@ -508,3 +512,38 @@ def read_manifest(root_or_path: str | Path) -> pd.DataFrame:
     if missing_cols:
         raise ValueError(f"Manifest {csv_path} is missing required columns: {missing_cols}")
     return df
+
+
+def verify_manifest_matches(
+    root: str | Path,
+    records: Sequence[ImageRecord],
+    *,
+    check_hashes: bool = True,
+) -> tuple[bool, str]:
+    """Check whether ``manifest_path(root)`` exists and matches ``records`` exactly."""
+    csv_path = manifest_path(root)
+    if not csv_path.is_file():
+        return False, f"Manifest missing: {csv_path}"
+    try:
+        df = read_manifest(csv_path)
+    except (OSError, ValueError) as exc:
+        return False, f"Manifest unreadable: {exc}"
+
+    if len(df) != len(records):
+        return False, f"Manifest row count mismatch: {len(df)} != {len(records)}"
+
+    for row, rec in zip(df.itertuples(index=False), records, strict=True):
+        if (
+            int(row.index) != rec.index
+            or str(row.relpath) != rec.relpath
+            or int(row.label) != rec.label
+            or str(row.class_name) != rec.class_name
+            or int(row.width) != rec.width
+            or int(row.height) != rec.height
+            or str(row.mode) != rec.mode
+        ):
+            return False, f"Manifest metadata mismatch at index {rec.index} ({rec.relpath})"
+        if check_hashes and (not rec.sha256 or str(row.sha256) != rec.sha256):
+            return False, f"Manifest SHA-256 mismatch at index {rec.index} ({rec.relpath})"
+
+    return True, f"Manifest OK: {len(records)} rows verified"

@@ -312,23 +312,22 @@ def test_fetch_torchvision_and_fetch_url(
     assert seen["tv_download"] is True
     assert seen["tv_timeout"] == 15.0
 
-    def _fake_download_url(
-        url: str, root: str, filename: str | None = None, md5: str | None = None
-    ):
+    def _fake_download_https(
+        url: str, dest: Path, *, timeout: float = 60.0, md5: str | None = None
+    ) -> Path:
         seen["url"] = url
-        seen["dl_root"] = root
-        seen["filename"] = filename
+        seen["filename"] = dest.name
         seen["md5"] = md5
-        seen["url_timeout"] = socket.getdefaulttimeout()
-        (Path(root) / str(filename)).write_bytes(b"zip-placeholder")
+        seen["url_timeout"] = timeout
+        dest.write_bytes(b"zip-placeholder")
+        return dest
 
-    def _fake_extract(from_path: str, to_path: str) -> str:
-        seen["extract_from"] = from_path
-        seen["extract_to"] = to_path
-        return to_path
+    def _fake_extract(from_path: Path, to_path: Path) -> None:
+        seen["extract_from"] = str(from_path)
+        seen["extract_to"] = str(to_path)
 
-    monkeypatch.setattr(torchvision.datasets.utils, "download_url", _fake_download_url)
-    monkeypatch.setattr(torchvision.datasets.utils, "extract_archive", _fake_extract)
+    monkeypatch.setattr(dl, "_download_https_only", _fake_download_https)
+    monkeypatch.setattr(dl, "_safe_extract_archive", _fake_extract)
 
     fetch_url(MIRRORS[1], tmp_path / "url_stage", timeout=22.0)
     assert seen["url"] == MIRRORS[1].url
@@ -338,6 +337,120 @@ def test_fetch_torchvision_and_fetch_url(
 
     with pytest.raises(ValueError, match="no download URL"):
         fetch_url(Mirror("torchvision", None, None), tmp_path / "bad_stage")
+
+
+def test_safe_extract_rejects_tar_and_zip_traversal(tmp_path: Path) -> None:
+    import io
+    import tarfile
+
+    info = _populate_class_tree(image_dir(tmp_path / "existing"), per_class=1)
+    # 1. Malicious TAR with ../escaped.txt
+    bad_tar = tmp_path / "evil.tar"
+    with tarfile.open(bad_tar, "w") as tf:
+        payload = b"pwned"
+        ti = tarfile.TarInfo(name="../escaped.txt")
+        ti.size = len(payload)
+        tf.addfile(ti, io.BytesIO(payload))
+
+    with pytest.raises(ValueError, match="traversal"):
+        install_from_archive(bad_tar, tmp_path / "existing", force=True, class_info=info)
+    assert not (tmp_path / "escaped.txt").exists()
+    assert image_dir(tmp_path / "existing").is_dir()
+
+    # 2. Malicious ZIP with ../escaped.txt
+    bad_zip = tmp_path / "evil.zip"
+    with zipfile.ZipFile(bad_zip, "w") as zf:
+        zf.writestr("../escaped_zip.txt", "pwned")
+    with pytest.raises(ValueError, match="traversal"):
+        install_from_archive(bad_zip, tmp_path / "existing", force=True, class_info=info)
+    assert not (tmp_path / "escaped_zip.txt").exists()
+
+
+def test_https_only_rejects_http_and_downgrade_redirect(tmp_path: Path) -> None:
+    import urllib.request
+
+    with pytest.raises(ValueError, match="https://"):
+        dl._download_https_only("http://example.com/a.zip", tmp_path / "a.zip")
+
+    handler = dl._HttpsOnlyRedirectHandler()
+    req = urllib.request.Request("https://example.com/a.zip")
+    with pytest.raises(urllib.error.URLError, match="non-HTTPS redirect"):
+        handler.redirect_request(req, None, 302, "Found", {}, "http://example.com/a.zip")
+
+
+def test_windows_replace_retry_and_incompleteread_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import http.client
+
+    # Verify _replace_with_retry retries transient PermissionError on win32
+    src = tmp_path / "src.txt"
+    dst = tmp_path / "dst.txt"
+    src.write_text("ok", encoding="utf-8")
+
+    real_replace = os.replace
+    calls = {"n": 0}
+
+    def _flaky_replace(a: os.PathLike[str] | str, b: os.PathLike[str] | str) -> None:
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            raise PermissionError(13, "Sharing violation")
+        real_replace(a, b)
+
+    monkeypatch.setattr(dl.sys, "platform", "win32")
+    monkeypatch.setattr(dl.os, "replace", _flaky_replace)
+    monkeypatch.setattr(dl.time, "sleep", lambda _: None)
+    dl._replace_with_retry(src, dst)
+    assert calls["n"] == 3
+    assert dst.read_text(encoding="utf-8") == "ok"
+
+    # Verify http.client.IncompleteRead triggers mirror fallback
+    root = tmp_path / "dl_root"
+    info = _tiny_class_info(per_class=1)
+
+    def _incomplete(mirror: Mirror, staging: Path) -> None:
+        raise http.client.IncompleteRead(b"partial", expected=100)
+
+    def _good(mirror: Mirror, staging: Path) -> None:
+        _populate_class_tree(staging / "2750", per_class=1)
+
+    res = ensure_dataset(
+        root,
+        sources=("torchvision", "zenodo"),
+        fetchers={"torchvision": _incomplete, "zenodo": _good},
+        class_info=info,
+    )
+    assert res.source == "zenodo"
+    assert res.report.ok is True
+
+
+def test_atomic_publish_restores_all_artifacts_on_metadata_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "atomic_root"
+    info = _populate_class_tree(image_dir(root), per_class=1)
+    # Write initial valid manifest + download_info
+    ensure_dataset(root, fetchers={}, class_info=info)
+    info_file = eurosat_dir(root) / "download_info.json"
+    info_file.write_text('{"source": "original"}\n', encoding="utf-8", newline="\n")
+    orig_manifest = manifest_path(root).read_text(encoding="utf-8")
+
+    # Build a new valid archive and inject failure during _write_download_info
+    arc = tmp_path / "new.zip"
+    _build_zip(arc, prefix="2750", per_class=1)
+
+    def _boom(*args: object, **kwargs: object) -> Path:
+        raise OSError("simulated disk full during download_info write")
+
+    monkeypatch.setattr(dl, "_write_download_info", _boom)
+    with pytest.raises(OSError, match="simulated disk full"):
+        install_from_archive(arc, root, force=True, class_info=info)
+
+    assert image_dir(root).is_dir()
+    assert manifest_path(root).read_text(encoding="utf-8") == orig_manifest
+    assert info_file.read_text(encoding="utf-8") == '{"source": "original"}\n'
 
 
 def test_ensure_dataset_existing_skipped_and_regenerates_manifest(tmp_path: Path) -> None:

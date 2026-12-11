@@ -3,16 +3,24 @@
 import collections
 import contextlib
 import errno
+import hashlib
+import http.client
 import json
 import math
 import os
+import posixpath
 import shutil
 import socket
 import ssl
 import stat
+import sys
+import tarfile
+import time
 import urllib.error
 import urllib.parse
+import urllib.request
 import uuid
+import warnings
 import zipfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -22,7 +30,6 @@ from typing import Literal
 
 import torchvision
 import torchvision.datasets
-import torchvision.datasets.utils
 
 import landlens
 from landlens.data.eurosat import (
@@ -37,8 +44,7 @@ from landlens.data.eurosat import (
     eurosat_dir,
     image_dir,
     manifest_path,
-    scan_records,
-    verify_dataset,
+    verify_manifest_matches,
     write_manifest,
 )
 
@@ -60,16 +66,22 @@ MIRRORS: tuple[Mirror, ...] = (
 
 _MIRROR_BY_NAME: dict[str, Mirror] = {mirror.name: mirror for mirror in MIRRORS}
 _ARCHIVE_SUFFIXES: tuple[str, ...] = (".zip", ".tar", ".tar.gz", ".tgz")
+_DOWNLOAD_CHUNK_BYTES = 65_536
+_REPLACE_MAX_ATTEMPTS = 10
+_REPLACE_BASE_DELAY = 0.05
+_REPLACE_MAX_DELAY = 0.5
 
 _FETCH_ERRORS = (
     urllib.error.URLError,
     ssl.SSLError,
+    http.client.HTTPException,
     TimeoutError,
     ConnectionError,
     OSError,
     zipfile.BadZipFile,
+    tarfile.TarError,
     RuntimeError,
-    DatasetVerificationError,
+    ValueError,
 )
 
 
@@ -109,6 +121,36 @@ def _rmtree(path: Path) -> None:
         shutil.rmtree(path, onexc=_handle_remove_readonly)
 
 
+def _rmtree_best_effort(path: Path) -> None:
+    """Best-effort recursive cleanup that warns rather than masking install results."""
+    if not path.exists():
+        return
+    for attempt in range(3):
+        try:
+            _rmtree(path)
+            return
+        except OSError as exc:
+            if attempt < 2 and sys.platform == "win32":
+                time.sleep(_REPLACE_BASE_DELAY * (attempt + 1))
+                continue
+            warnings.warn(f"Failed to clean up temporary path {path}: {exc}", stacklevel=2)
+            return
+
+
+def _replace_with_retry(src: Path, dst: Path) -> None:
+    """``os.replace`` with bounded backoff retries for transient Windows sharing locks."""
+    attempts = _REPLACE_MAX_ATTEMPTS if sys.platform == "win32" else 1
+    for attempt in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt + 1 >= attempts:
+                raise
+            delay = min(_REPLACE_BASE_DELAY * (2**attempt), _REPLACE_MAX_DELAY)
+            time.sleep(delay)
+
+
 @contextlib.contextmanager
 def _socket_timeout(timeout: float) -> Iterator[None]:
     """Temporarily scope ``socket.setdefaulttimeout`` and always restore the prior value."""
@@ -120,6 +162,135 @@ def _socket_timeout(timeout: float) -> Iterator[None]:
         yield
     finally:
         socket.setdefaulttimeout(previous)
+
+
+def _validate_archive_member_path(raw_name: str) -> str:
+    """Validate and normalize an archive member path, rejecting traversal or absolute paths."""
+    if not raw_name or "\x00" in raw_name:
+        raise ValueError(f"Invalid archive member name: {raw_name!r}")
+    normalized = raw_name.replace("\\", "/")
+    if normalized.startswith("/") or (len(normalized) >= 2 and normalized[1] == ":"):
+        raise ValueError(f"Unsafe absolute or drive-qualified archive member: {raw_name!r}")
+    parts = [part for part in normalized.split("/") if part not in ("", ".")]
+    if any(part == ".." for part in parts):
+        raise ValueError(f"Unsafe path traversal archive member: {raw_name!r}")
+    clean = posixpath.normpath("/".join(parts)) if parts else ""
+    if clean in ("", ".") or clean.startswith("../") or clean == "..":
+        return ""
+    return clean
+
+
+def _safe_extract_archive(archive_path: Path, extract_dir: Path) -> None:
+    """Safely extract a ``.zip`` or ``.tar`` archive after validating every member."""
+    extract_dir.mkdir(parents=True, exist_ok=True)
+    name_lower = archive_path.name.lower()
+    if name_lower.endswith(".zip"):
+        with zipfile.ZipFile(archive_path) as zf:
+            seen_casefold: set[str] = set()
+            members: list[tuple[zipfile.ZipInfo, str]] = []
+            for info in zf.infolist():
+                mode = info.external_attr >> 16
+                if stat.S_ISLNK(mode):
+                    raise ValueError(f"Unsafe symlink member in zip archive: {info.filename!r}")
+                clean = _validate_archive_member_path(info.filename)
+                if not clean:
+                    continue
+                if not info.is_dir():
+                    key = clean.casefold()
+                    if key in seen_casefold:
+                        raise ValueError(f"Duplicate/colliding archive member: {info.filename!r}")
+                    seen_casefold.add(key)
+                members.append((info, clean))
+
+            resolved_root = extract_dir.resolve()
+            for info, clean in members:
+                target = (resolved_root / clean).resolve()
+                if not target.is_relative_to(resolved_root):
+                    raise ValueError(f"Archive member escapes target dir: {info.filename!r}")
+                if info.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                else:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(info, "r") as src_fh, target.open("wb") as dst_fh:
+                        shutil.copyfileobj(src_fh, dst_fh, length=_DOWNLOAD_CHUNK_BYTES)
+        return
+
+    if name_lower.endswith((".tar", ".tar.gz", ".tgz")):
+        with tarfile.open(archive_path, mode="r:*") as tf:
+            seen_casefold = set()
+            for member in tf.getmembers():
+                if not (member.isfile() or member.isdir()):
+                    raise ValueError(f"Unsupported non-file tar member: {member.name!r}")
+                clean = _validate_archive_member_path(member.name)
+                if not clean:
+                    continue
+                if member.isfile():
+                    key = clean.casefold()
+                    if key in seen_casefold:
+                        raise ValueError(f"Duplicate/colliding tar member: {member.name!r}")
+                    seen_casefold.add(key)
+            tf.extractall(extract_dir, filter="data")
+        return
+
+    raise ValueError(
+        f"Unsupported archive format: {archive_path.name!r} "
+        f"(supported: {', '.join(_ARCHIVE_SUFFIXES)})"
+    )
+
+
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Redirect handler that forbids downgrading HTTPS transfers to plaintext HTTP."""
+
+    def redirect_request(  # type: ignore[override]
+        self,
+        req: urllib.request.Request,
+        fp: object,
+        code: int,
+        msg: str,
+        headers: Mapping[str, str],
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        parsed = urllib.parse.urlparse(newurl)
+        if parsed.scheme.lower() != "https":
+            raise urllib.error.URLError(
+                f"Refusing non-HTTPS redirect to {newurl!r} (HTTPS is required)"
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _download_https_only(
+    url: str,
+    dest: Path,
+    *,
+    timeout: float = 60.0,
+    md5: str | None = None,
+) -> Path:
+    """Download ``url`` strictly over verified HTTPS (never falling back to HTTP)."""
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme.lower() != "https":
+        raise ValueError(f"Download URL must use https://, got {url!r}")
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    ssl_ctx = ssl.create_default_context()
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ssl_ctx),
+        _HttpsOnlyRedirectHandler(),
+    )
+    req = urllib.request.Request(url, headers={"User-Agent": f"landlens/{landlens.__version__}"})
+    md5_hash = hashlib.md5() if md5 is not None else None
+    with opener.open(req, timeout=timeout) as resp, dest.open("wb") as out_fh:
+        while chunk := resp.read(_DOWNLOAD_CHUNK_BYTES):
+            out_fh.write(chunk)
+            if md5_hash is not None:
+                md5_hash.update(chunk)
+
+    if md5 is not None and md5_hash is not None and md5_hash.hexdigest().lower() != md5.lower():
+        with contextlib.suppress(OSError):
+            dest.unlink()
+        raise RuntimeError(
+            f"MD5 checksum mismatch for {url}: expected {md5}, got {md5_hash.hexdigest()}"
+        )
+    return dest
 
 
 def find_class_root(
@@ -153,18 +324,18 @@ def find_class_root(
 def _move_dir_into(src: Path, dst: Path, staging_parent: Path) -> None:
     """Move ``src`` to non-existent ``dst`` atomically on the same volume, with EXDEV fallback."""
     try:
-        os.replace(src, dst)
+        _replace_with_retry(src, dst)
     except OSError as exc:
         if exc.errno != errno.EXDEV:
             raise
         temp_copy = staging_parent / f".install-{uuid.uuid4().hex}"
         try:
             shutil.copytree(src, temp_copy)
-            os.replace(temp_copy, dst)
+            _replace_with_retry(temp_copy, dst)
         except Exception:
-            _rmtree(temp_copy)
+            _rmtree_best_effort(temp_copy)
             raise
-        _rmtree(src)
+        _rmtree_best_effort(src)
 
 
 def install_from_dir(
@@ -188,16 +359,16 @@ def install_from_dir(
             raise FileExistsError(
                 f"Dataset directory already exists: {target} (pass force=True to replace)"
             )
-        backup = base / "2750.old"
-        _rmtree(backup)
-        os.replace(target, backup)
+        backup = base / f"2750.old-{uuid.uuid4().hex}"
+        _replace_with_retry(target, backup)
         try:
             _move_dir_into(class_root, target, base)
         except Exception:
             if not target.exists() and backup.exists():
-                os.replace(backup, target)
+                with contextlib.suppress(OSError):
+                    _replace_with_retry(backup, target)
             raise
-        _rmtree(backup)
+        _rmtree_best_effort(backup)
     else:
         _move_dir_into(class_root, target, base)
 
@@ -209,7 +380,7 @@ def _write_manifest_atomic(records: Sequence[ImageRecord], path: Path) -> Path:
     tmp_path = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
         write_manifest(records, tmp_path)
-        os.replace(tmp_path, path)
+        _replace_with_retry(tmp_path, path)
     except Exception:
         with contextlib.suppress(OSError):
             tmp_path.unlink()
@@ -239,7 +410,7 @@ def _write_download_info(
     tmp_path = info_path.with_name(f".{info_path.name}.{uuid.uuid4().hex}.tmp")
     try:
         tmp_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")
-        os.replace(tmp_path, info_path)
+        _replace_with_retry(tmp_path, info_path)
     except Exception:
         with contextlib.suppress(OSError):
             tmp_path.unlink()
@@ -258,21 +429,42 @@ def _find_archive_sha256(staging: Path) -> str | None:
     return _sha256_file(candidates[0])
 
 
-def _verify_and_install_staged(
+def _publish_verified_dataset(
     staging: Path,
     root: Path,
     *,
     force: bool,
+    source: str,
+    url: str | None,
+    archive_sha256: str | None,
     class_info: ClassInfo,
     hash_files: bool,
-) -> tuple[VerificationReport, list[ImageRecord]]:
-    """Verify staged files before atomically replacing ``<root>/eurosat/2750``."""
+) -> VerificationReport:
+    """Verify staged images, then publish ``2750/``, ``manifest.csv``, and ``download_info.json``.
+
+    Keeps previous versions of all three artifacts until every publish step succeeds,
+    restoring them on failure so images and metadata never drift out of sync.
+    """
     class_root = find_class_root(staging, class_names=class_info.names)
     verify_root = staging.parent / f".verify-{uuid.uuid4().hex}"
     verify_eurosat = verify_root / "eurosat"
+    base = eurosat_dir(root)
+    base.mkdir(parents=True, exist_ok=True)
+    target = image_dir(root)
+    m_path = manifest_path(root)
+    info_path = base / "download_info.json"
+
+    tx_id = uuid.uuid4().hex
+    backup_target = base / f"2750.old-{tx_id}"
+    backup_manifest = base / f"manifest.csv.old-{tx_id}"
+    backup_info = base / f"download_info.json.old-{tx_id}"
+    moved_target = False
+    moved_manifest = False
+    moved_info = False
+
     try:
         verify_eurosat.mkdir(parents=True, exist_ok=True)
-        os.replace(class_root, verify_eurosat / "2750")
+        _replace_with_retry(class_root, verify_eurosat / "2750")
         report, records = _inspect_dataset(
             verify_root,
             class_info=class_info,
@@ -281,10 +473,62 @@ def _verify_and_install_staged(
         )
         if not report.ok:
             raise DatasetVerificationError(report)
-        install_from_dir(verify_eurosat, root, force=force, class_info=class_info)
-        return report, records
+
+        if target.exists():
+            if not force:
+                raise FileExistsError(
+                    f"Dataset directory already exists: {target} (pass force=True to replace)"
+                )
+            _replace_with_retry(target, backup_target)
+            moved_target = True
+        if m_path.is_file():
+            _replace_with_retry(m_path, backup_manifest)
+            moved_manifest = True
+        if info_path.is_file():
+            _replace_with_retry(info_path, backup_info)
+            moved_info = True
+
+        try:
+            _move_dir_into(verify_eurosat / "2750", target, base)
+            _write_manifest_atomic(records, m_path)
+            _write_download_info(
+                root,
+                source=source,
+                url=url,
+                archive_sha256=archive_sha256,
+                class_info=class_info,
+            )
+        except Exception:
+            if target.exists():
+                _rmtree_best_effort(target)
+            if moved_target and backup_target.exists():
+                with contextlib.suppress(OSError):
+                    _replace_with_retry(backup_target, target)
+            if m_path.exists():
+                with contextlib.suppress(OSError):
+                    m_path.unlink()
+            if moved_manifest and backup_manifest.exists():
+                with contextlib.suppress(OSError):
+                    _replace_with_retry(backup_manifest, m_path)
+            if info_path.exists():
+                with contextlib.suppress(OSError):
+                    info_path.unlink()
+            if moved_info and backup_info.exists():
+                with contextlib.suppress(OSError):
+                    _replace_with_retry(backup_info, info_path)
+            raise
+
+        if moved_target:
+            _rmtree_best_effort(backup_target)
+        if moved_manifest:
+            with contextlib.suppress(OSError):
+                backup_manifest.unlink()
+        if moved_info:
+            with contextlib.suppress(OSError):
+                backup_info.unlink()
+        return report
     finally:
-        _rmtree(verify_root)
+        _rmtree_best_effort(verify_root)
 
 
 def install_from_archive(
@@ -311,22 +555,16 @@ def install_from_archive(
     staging = staging_root / f"archive-{uuid.uuid4().hex}"
     try:
         extract_dir = staging / "extracted"
-        extract_dir.mkdir(parents=True, exist_ok=True)
-        torchvision.datasets.utils.extract_archive(str(archive_path), to_path=str(extract_dir))
-        report, records = _verify_and_install_staged(
+        _safe_extract_archive(archive_path, extract_dir)
+        report = _publish_verified_dataset(
             extract_dir,
             root_path,
             force=force,
-            class_info=class_info,
-            hash_files=hash_files,
-        )
-        _write_manifest_atomic(records, manifest_path(root_path))
-        _write_download_info(
-            root_path,
             source="archive",
             url=None,
             archive_sha256=archive_sha256,
             class_info=class_info,
+            hash_files=hash_files,
         )
         return DownloadResult(
             root=root_path,
@@ -336,7 +574,7 @@ def install_from_archive(
             report=report,
         )
     finally:
-        _rmtree(staging)
+        _rmtree_best_effort(staging)
         with contextlib.suppress(OSError):
             staging_root.rmdir()
 
@@ -350,21 +588,16 @@ def fetch_torchvision(mirror: Mirror, staging: Path, *, timeout: float = 60.0) -
 
 
 def fetch_url(mirror: Mirror, staging: Path, *, timeout: float = 60.0) -> None:
-    """Download and extract a EuroSAT RGB archive from ``mirror.url`` into ``staging``."""
+    """Download over HTTPS-only and safely extract a EuroSAT RGB archive into ``staging``."""
     if not mirror.url:
         raise ValueError(f"Mirror {mirror.name!r} has no download URL")
     staging.mkdir(parents=True, exist_ok=True)
     filename = Path(urllib.parse.urlparse(mirror.url).path).name or f"{mirror.name}.zip"
+    archive_file = staging / filename
     with _socket_timeout(timeout):
-        torchvision.datasets.utils.download_url(
-            mirror.url,
-            root=str(staging),
-            filename=filename,
-            md5=mirror.md5,
-        )
+        _download_https_only(mirror.url, archive_file, timeout=timeout, md5=mirror.md5)
     extract_dir = staging / "extracted"
-    extract_dir.mkdir(parents=True, exist_ok=True)
-    torchvision.datasets.utils.extract_archive(str(staging / filename), to_path=str(extract_dir))
+    _safe_extract_archive(archive_file, extract_dir)
 
 
 def _format_download_error(attempts: Sequence[tuple[str, str]]) -> str:
@@ -410,11 +643,20 @@ def ensure_dataset(
 
     root_path = Path(root)
     if image_dir(root_path).exists() and not force:
-        existing_report = verify_dataset(root_path, class_info=class_info, hash_files=hash_files)
+        existing_report, existing_records = _inspect_dataset(
+            root_path,
+            class_info=class_info,
+            check_torchvision_order=True,
+            hash_files=hash_files,
+        )
         if existing_report.ok:
-            if not manifest_path(root_path).is_file():
-                records = scan_records(root_path, class_info=class_info, hash_files=hash_files)
-                _write_manifest_atomic(records, manifest_path(root_path))
+            manifest_ok, _ = verify_manifest_matches(
+                root_path,
+                existing_records,
+                check_hashes=hash_files,
+            )
+            if not manifest_ok:
+                _write_manifest_atomic(existing_records, manifest_path(root_path))
             return DownloadResult(
                 root=root_path,
                 source="existing",
@@ -440,27 +682,31 @@ def ensure_dataset(
                 if fetchers is not None and source_name in fetchers
                 else default_fetchers[source_name]
             )
-            staging = staging_root / source_name
-            _rmtree(staging)
+            staging = staging_root / f"{source_name}-{uuid.uuid4().hex}"
             staging.mkdir(parents=True, exist_ok=True)
             try:
-                fetcher(mirror, staging)
+                try:
+                    fetcher(mirror, staging)
+                except _FETCH_ERRORS as exc:
+                    attempts.append((source_name, f"{type(exc).__name__}: {exc}"))
+                    continue
+
                 archive_sha256 = _find_archive_sha256(staging)
-                report, records = _verify_and_install_staged(
-                    staging,
-                    root_path,
-                    force=True,
-                    class_info=class_info,
-                    hash_files=hash_files,
-                )
-                _write_manifest_atomic(records, manifest_path(root_path))
-                _write_download_info(
-                    root_path,
-                    source=source_name,
-                    url=mirror.url,
-                    archive_sha256=archive_sha256,
-                    class_info=class_info,
-                )
+                try:
+                    report = _publish_verified_dataset(
+                        staging,
+                        root_path,
+                        force=True,
+                        source=source_name,
+                        url=mirror.url,
+                        archive_sha256=archive_sha256,
+                        class_info=class_info,
+                        hash_files=hash_files,
+                    )
+                except (DatasetVerificationError, FileNotFoundError) as exc:
+                    attempts.append((source_name, f"{type(exc).__name__}: {exc}"))
+                    continue
+
                 return DownloadResult(
                     root=root_path,
                     source=source_name,
@@ -468,10 +714,8 @@ def ensure_dataset(
                     archive_sha256=archive_sha256,
                     report=report,
                 )
-            except _FETCH_ERRORS as exc:
-                attempts.append((source_name, f"{type(exc).__name__}: {exc}"))
             finally:
-                _rmtree(staging)
+                _rmtree_best_effort(staging)
     finally:
         with contextlib.suppress(OSError):
             staging_root.rmdir()

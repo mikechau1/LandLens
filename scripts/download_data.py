@@ -13,7 +13,11 @@ from landlens.data.download import (
     ensure_dataset,
     install_from_archive,
 )
-from landlens.data.eurosat import DatasetVerificationError, verify_dataset
+from landlens.data.eurosat import (
+    DatasetVerificationError,
+    _inspect_dataset,
+    verify_manifest_matches,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -84,10 +88,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     hash_files = not args.no_hash
 
     if args.verify_only:
-        report = verify_dataset(args.root, hash_files=hash_files)
-        stream = sys.stdout if report.ok else sys.stderr
-        print(report.summary(), file=stream)
-        return 0 if report.ok else 1
+        report, records = _inspect_dataset(
+            args.root,
+            check_torchvision_order=True,
+            hash_files=hash_files,
+        )
+        if not report.ok:
+            print(report.summary(), file=sys.stderr)
+            return 1
+        manifest_ok, manifest_msg = verify_manifest_matches(
+            args.root,
+            records,
+            check_hashes=hash_files,
+        )
+        if not manifest_ok:
+            print(report.summary(), file=sys.stderr)
+            print(f"Manifest verification FAILED: {manifest_msg}", file=sys.stderr)
+            return 1
+        print(report.summary())
+        print(manifest_msg)
+        return 0
 
     if args.archive is not None:
         try:

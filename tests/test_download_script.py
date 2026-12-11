@@ -86,11 +86,32 @@ def test_cli_verify_only_exit_codes(
 ) -> None:
     mod = _load_download_script()
 
-    monkeypatch.setattr(mod, "verify_dataset", lambda root, *, hash_files: _ok_report())
+    monkeypatch.setattr(
+        mod,
+        "_inspect_dataset",
+        lambda root, *, check_torchvision_order, hash_files: (_ok_report(), []),
+    )
+    monkeypatch.setattr(
+        mod,
+        "verify_manifest_matches",
+        lambda root, records, *, check_hashes: (True, "Manifest OK: 0 rows verified"),
+    )
     assert mod.main(["--root", str(tmp_path), "--verify-only", "--no-hash"]) == 0
     assert "OK" in capsys.readouterr().out
 
-    monkeypatch.setattr(mod, "verify_dataset", lambda root, *, hash_files: _failed_report())
+    monkeypatch.setattr(
+        mod,
+        "verify_manifest_matches",
+        lambda root, records, *, check_hashes: (False, "Manifest missing"),
+    )
+    assert mod.main(["--root", str(tmp_path), "--verify-only"]) == 1
+    assert "Manifest verification FAILED" in capsys.readouterr().err
+
+    monkeypatch.setattr(
+        mod,
+        "_inspect_dataset",
+        lambda root, *, check_torchvision_order, hash_files: (_failed_report(), []),
+    )
     assert mod.main(["--root", str(tmp_path), "--verify-only"]) == 1
     assert "FAILED" in capsys.readouterr().err
 
@@ -226,7 +247,9 @@ def test_cli_invalid_arguments_exit_2(
 
 
 def test_cli_real_verify_only_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Exercise verify_dataset through the CLI on a real tiny dataset on disk."""
+    """Exercise dataset + manifest verification through the CLI on a real tiny dataset on disk."""
+    from landlens.data.eurosat import manifest_path, scan_records, write_manifest
+
     mod = _load_download_script()
     info = _tiny_info(per_class=1)
     for class_name in info.names:
@@ -234,10 +257,20 @@ def test_cli_real_verify_only_end_to_end(tmp_path: Path, monkeypatch: pytest.Mon
         tile.parent.mkdir(parents=True, exist_ok=True)
         Image.new("RGB", (64, 64), color=(10, 20, 30)).save(tile, format="JPEG")
 
-    real_verify = mod.verify_dataset
+    real_inspect = mod._inspect_dataset
     monkeypatch.setattr(
         mod,
-        "verify_dataset",
-        lambda root, *, hash_files: real_verify(root, class_info=info, hash_files=hash_files),
+        "_inspect_dataset",
+        lambda root, *, check_torchvision_order, hash_files: real_inspect(
+            root,
+            class_info=info,
+            check_torchvision_order=check_torchvision_order,
+            hash_files=hash_files,
+        ),
     )
+    # Missing manifest -> exit 1
+    assert mod.main(["--root", str(tmp_path), "--verify-only"]) == 1
+
+    # Write matching manifest -> exit 0
+    write_manifest(scan_records(tmp_path, class_info=info), manifest_path(tmp_path))
     assert mod.main(["--root", str(tmp_path), "--verify-only"]) == 0

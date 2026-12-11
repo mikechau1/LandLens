@@ -250,6 +250,60 @@ def test_verify_dataset_detects_all_failure_modes(tmp_path: Path) -> None:
     assert "FAILED" in str(err)
 
 
+def test_verify_dataset_empty_class_and_mislabeled_png(tmp_path: Path) -> None:
+    """Empty class dir returns structured VerificationReport; PNG with .jpg suffix is rejected."""
+    info = _make_synthetic_dataset(tmp_path, per_class=2)
+    base = image_dir(tmp_path)
+
+    # Empty class directory (present on disk, zero tiles)
+    for f in (base / "Pasture").iterdir():
+        f.unlink()
+
+    report_empty = verify_dataset(tmp_path, class_info=info, check_torchvision_order=True)
+    assert report_empty.ok is False
+    assert report_empty.count_mismatches["Pasture"] == (0, 2)
+    assert report_empty.order_matches_torchvision is None
+
+    # Restore Pasture tiles and replace one tile with a PNG saved under a .jpg extension
+    for idx in range(1, 3):
+        _save_tile(base / "Pasture" / f"Pasture_{idx}.jpg")
+    Image.new("RGB", (64, 64), color=(10, 20, 30)).save(
+        base / "Forest" / "Forest_1.jpg", format="PNG"
+    )
+    report_png = verify_dataset(tmp_path, class_info=info, check_torchvision_order=True)
+    assert report_png.ok is False
+    assert report_png.corrupt == ["Forest/Forest_1.jpg"]
+
+
+def test_verify_manifest_matches_detects_missing_and_drift(tmp_path: Path) -> None:
+    from landlens.data.eurosat import verify_manifest_matches
+
+    info = _make_synthetic_dataset(tmp_path, per_class=1)
+    records = scan_records(tmp_path, class_info=info, hash_files=True)
+
+    ok, msg = verify_manifest_matches(tmp_path, records, check_hashes=True)
+    assert ok is False
+    assert "missing" in msg.lower()
+
+    write_manifest(records, manifest_path(tmp_path))
+    ok, msg = verify_manifest_matches(tmp_path, records, check_hashes=True)
+    assert ok is True
+    assert "OK" in msg
+
+    # Corrupt one hash in manifest.csv -> detected when check_hashes=True
+    m_path = manifest_path(tmp_path)
+    m_path.write_text(
+        m_path.read_text(encoding="utf-8").replace(records[0].sha256, "0" * 64),
+        encoding="utf-8",
+        newline="\n",
+    )
+    ok_hash, msg_hash = verify_manifest_matches(tmp_path, records, check_hashes=True)
+    assert ok_hash is False
+    assert "SHA-256" in msg_hash
+    ok_no_hash, _ = verify_manifest_matches(tmp_path, records, check_hashes=False)
+    assert ok_no_hash is True
+
+
 def test_verify_dataset_torchvision_order_mismatch(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
