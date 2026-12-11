@@ -1,0 +1,6 @@
+_base_: base.yaml
+model:
+  name: resnet18
+  pretrained: true
+optimizer:
+  lr: 3.0e-4   # lower LR for fine-tuning; M4 tuning grid: lr {1e-4, 3e-4, 1e-3} x bs {32, 64, 128}

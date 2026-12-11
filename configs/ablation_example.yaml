@@ -1,0 +1,10 @@
+# One cell of the 36-run grid. Generate the rest via overrides, e.g.
+#   -o augmentation.enabled=false -o data.train_fraction=0.1 -o seed=2
+_base_: resnet18.yaml
+seed: 1
+augmentation:
+  enabled: false
+data:
+  train_fraction: 0.1
+logging:
+  experiment: ablation
