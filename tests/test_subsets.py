@@ -318,12 +318,11 @@ def test_load_split_spec_rejects_malformed_subsets_json(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.skipif(
-    not DEFAULT_SPLIT_PATH.exists(),
-    reason="Committed EuroSAT split file not generated yet",
-)
 def test_committed_eurosat_subset_invariants() -> None:
-    spec = load_split_spec(DEFAULT_SPLIT_PATH)
+    assert DEFAULT_SPLIT_PATH.is_file(), f"Required committed split missing: {DEFAULT_SPLIT_PATH}"
+    spec = load_split_spec()
+    with pytest.raises(TypeError):
+        spec.subsets[10] = ()  # type: ignore[index]
     s10 = spec.train_subset(0.1)
     s50 = spec.train_subset(0.5)
     s100 = spec.train_subset(1.0)

@@ -15,7 +15,7 @@ Splits and nested subsets are generated without PyTorch, NumPy, or scikit-learn 
 1. **Canonical Manifest (`scan_manifest`)**
    - Scans `<data_root>/eurosat/2750/<Class>/<File>.jpg` (skipping hidden dotfiles and `Thumbs.db`; rejecting unexpected subdirectories, empty class directories, and case-insensitive path collisions).
    - Normalizes each relative POSIX path (`"Class/File.jpg"`) with Unicode **NFC** and sorts in plain Unicode codepoint order by `(class_name, filename)`.
-   - Computes `manifest_sha256 = SHA-256("\n".join(paths) + "\n")` to bind the split file to the exact underlying image inventory.
+   - Computes `manifest_sha256 = SHA-256("\n".join(paths) + "\n")` to bind the split file to the exact ordered image path inventory (note: per-tile pixel content is audited by `scripts/download_data.py --verify-only` and `scripts/compute_stats.py --check`).
 2. **Exact Per-Class Split Allocation (`allocate_counts`)**
    - Converts split ratios via exact `fractions.Fraction(r).limit_denominator(10**6)` and allocates per-class counts using **largest-remainder rounding** (ties broken by split order: `train -> val -> test`).
 3. **SHA-256 Key Ranking (`stratified_split`)**
@@ -24,7 +24,7 @@ Splits and nested subsets are generated without PyTorch, NumPy, or scikit-learn 
 4. **Nested Training Subsets (`nested_subsets` & `subset_count`)**
    - Operates strictly on each class's `train` indices using an **independent hash stream**: `SHA-256(f"subset\0{seed}\0{path}")` (decoupled from the `"split"` rank order).
    - Computes exact per-class subset sizes via round-half-up exact `Fraction`: `max(1, int(Fraction(n * percent, 100) + Fraction(1, 2)))`, which is monotonically non-decreasing in `percent`.
-   - Takes a prefix of each class's ranked `train` indices for each requested percentage (`10%`, `50%`; `100%` is implicit as full `train`), guaranteeing strict nesting **`10% ⊂ 50% ⊂ 100%`** by construction.
+   - Takes a prefix of each class's ranked `train` indices for each requested percentage (`10%`, `50%`; `100%` is implicit as full `train`), guaranteeing nested containment (**`10% ⊆ 50% ⊆ 100%`** in general, and verified strict nesting **`10% ⊂ 50% ⊂ 100%`** on EuroSAT's class sizes).
 
 ---
 
@@ -97,7 +97,7 @@ The `10%` (`1,890` tiles) and `50%` (`9,450` tiles) training subsets are **fixed
 
 ### Statistical Rationale
 
-1. **Unconfounded paired contrasts on identical tiles:** Every ablation contrast (H1a/H1b transfer learning, H2 augmentation, H3 scarcity interaction) compares models trained on the **exact same training tiles** and evaluated on the **exact same test tiles**. Fixing the subsets eliminates subset-draw noise as a confounder when attributing macro F1 differences to architecture, pretraining, or augmentation.
+1. **Unconfounded paired contrasts within each data fraction:** Within a given fraction (`10%`, `50%`, or `100%`), paired model and augmentation contrasts (H1a/H1b transfer learning, H2 augmentation) compare models trained on the **exact same training tiles** and evaluated on the **exact same test tiles**. Across fractions (H3 scarcity interaction), the nested prefix design (`10% ⊂ 50% ⊂ 100%`) strictly adds training tiles while holding validation and test tile IDs identical. Fixing the subsets removes subset-draw noise as a confounder when attributing macro F1 differences to architecture, pretraining, or augmentation.
 2. **Clean separation of variance sources:** Varying `seed ∈ {0, 1, 2}` while holding the training subset fixed ensures that seed-to-seed variance (reported as mean ± std and min–max range) cleanly measures **training stochasticity** (weight initialization, mini-batch shuffling, and random augmentation draws) rather than conflating training randomness with labeled-pool sampling variance.
 3. **Compatibility with the paired bootstrap protocol:** The evaluation protocol in [01-business-understanding.md](../docs/crisp-dm/01-business-understanding.md) computes 95% CIs via $B = 10{,}000$ paired bootstrap replicates over shared test tile IDs across all runs contributing to a contrast. Fixed, nested subsets ensure every cell in a paired contrast (`10%` vs. `100%`, `resnet18` vs. `smallcnn`, `aug-on` vs. `aug-off`) is directly comparable and monotone (`10% ⊂ 50% ⊂ 100%` means moving to a larger fraction strictly adds data without removing previously seen tiles).
 4. **Documented limitation (conditioning on one 10% / 50% draw):** Because all runs at `10%` (and `50%`) share a single stratified draw from `train`, empirical estimates at low data fractions are **conditional on that specific 1,890-tile (or 9,450-tile) draw** and do not average over repeated independent subsamples of the training pool. While per-class stratification and the sizable 10% pool (140–210 tiles per class) substantially limit draw-to-draw variability, this conditioning assumption is explicitly noted alongside our seed-level uncertainty caveats in reporting.
