@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "dataset": "eurosat_rgb",
+  "computed_on": "train",
+  "split_file": "splits/eurosat_70_15_15.json",
+  "split_seed": 42,
+  "manifest_sha256": "11952afe4100bd10be7ca5b25bb7dabff15106ec2d41b59100000d6c112befb2",
+  "num_images": 18900,
+  "image_size": 64,
+  "pixels_per_channel": 77414400,
+  "channel_order": [
+    "R",
+    "G",
+    "B"
+  ],
+  "pixel_scale": "uint8 / 255",
+  "ddof": 0,
+  "sum": [
+    6784889505,
+    7496896607,
+    8039172747
+  ],
+  "sum_sq": [
+    801615246913,
+    820363176669,
+    902042110477
+  ],
+  "mean": [
+    0.3437010404205085,
+    0.3797690679932274,
+    0.4072390619225121
+  ],
+  "std": [
+    0.20276557916355015,
+    0.1369090808706383,
+    0.11554590511978291
+  ]
+}
