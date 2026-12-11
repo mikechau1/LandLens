@@ -464,14 +464,14 @@ class _UniqueKeySafeLoader(yaml.SafeLoader):
     """YAML SafeLoader that rejects duplicate mapping keys with line/column diagnostics."""
 
 
-def _construct_unique_mapping(
+def _validate_mapping_node(
     loader: _UniqueKeySafeLoader,
     node: yaml.MappingNode,
     deep: bool = False,
-) -> dict[Any, Any]:
+) -> None:
     seen_keys: set[Any] = set()
     seen_merge = False
-    for key_node, _value_node in node.value:
+    for key_node, value_node in node.value:
         if key_node.tag == "tag:yaml.org,2002:merge":
             if seen_merge:
                 mark = key_node.start_mark
@@ -479,6 +479,12 @@ def _construct_unique_mapping(
                     f"{mark.name}:{mark.line + 1}:{mark.column + 1}: duplicate YAML merge key '<<'"
                 )
             seen_merge = True
+            if isinstance(value_node, yaml.MappingNode):
+                _validate_mapping_node(loader, value_node, deep=deep)
+            elif isinstance(value_node, yaml.SequenceNode):
+                for item_node in value_node.value:
+                    if isinstance(item_node, yaml.MappingNode):
+                        _validate_mapping_node(loader, item_node, deep=deep)
             continue
         key = loader.construct_object(key_node, deep=deep)
         try:
@@ -495,6 +501,14 @@ def _construct_unique_mapping(
             raise ConfigError(
                 f"{mark.name}:{mark.line + 1}:{mark.column + 1}: duplicate YAML key {key!r}"
             )
+
+
+def _construct_unique_mapping(
+    loader: _UniqueKeySafeLoader,
+    node: yaml.MappingNode,
+    deep: bool = False,
+) -> dict[Any, Any]:
+    _validate_mapping_node(loader, node, deep=deep)
     return yaml.SafeLoader.construct_mapping(loader, node, deep=deep)
 
 

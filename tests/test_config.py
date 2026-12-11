@@ -256,3 +256,8 @@ def test_yaml_merge_anchor_supported_and_unhashable_key_rejected(tmp_path: Path)
     unhashable.write_text("[1, 2]: value\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="unhashable YAML mapping key"):
         load_config(unhashable)
+
+    dup_in_merge = tmp_path / "dup_in_merge.yaml"
+    dup_in_merge.write_text("optimizer: {<<: {lr: 0.01, lr: 0.02}}\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match=r"duplicate YAML key 'lr'"):
+        load_config(dup_in_merge)

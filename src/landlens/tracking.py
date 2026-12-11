@@ -156,8 +156,8 @@ def _acquire_run_lock(lock_path: Path) -> int:
     return fd
 
 
-def _release_run_lock(fd: int | None, lock_path: Path) -> None:
-    """Release an acquired OS run lock and best-effort remove the lockfile."""
+def _release_run_lock(fd: int | None) -> None:
+    """Release an acquired OS run lock (keep lockfile inode intact for POSIX flock safety)."""
     if fd is None:
         return
     try:
@@ -174,8 +174,6 @@ def _release_run_lock(fd: int | None, lock_path: Path) -> None:
                 fcntl.flock(fd, fcntl.LOCK_UN)
     finally:
         os.close(fd)
-        with contextlib.suppress(OSError):
-            lock_path.unlink(missing_ok=True)
 
 
 class ExperimentLogger:
@@ -224,7 +222,7 @@ class ExperimentLogger:
             if self._owns_dir:
                 shutil.rmtree(target, ignore_errors=True)
                 self._owns_dir = False
-            _release_run_lock(self._lock_fd, self._lock_path)
+            _release_run_lock(self._lock_fd)
             self._lock_fd = None
             self._closed = True
             raise
@@ -252,7 +250,7 @@ class ExperimentLogger:
                 if logger._owns_dir:
                     shutil.rmtree(logger.run_dir, ignore_errors=True)
                     logger._owns_dir = False
-                _release_run_lock(logger._lock_fd, logger._lock_path)
+                _release_run_lock(logger._lock_fd)
                 logger._lock_fd = None
                 logger._closed = True
             raise
@@ -328,7 +326,7 @@ class ExperimentLogger:
             try:
                 self.writer.close()
             finally:
-                _release_run_lock(self._lock_fd, self._lock_path)
+                _release_run_lock(self._lock_fd)
                 self._lock_fd = None
                 self._closed = True
 
