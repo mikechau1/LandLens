@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -101,6 +102,25 @@ def _load_tile_rgb(img_root: Path, relpath: str) -> np.ndarray:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if not 0 <= args.max_hamming <= 63:
+        print(
+            f"Error: --max-hamming must be in [0, 63], got {args.max_hamming!r}",
+            file=sys.stderr,
+        )
+        return 2
+    if not math.isfinite(args.max_mae) or args.max_mae < 0.0:
+        print(
+            f"Error: --max-mae must be a finite number >= 0, got {args.max_mae!r}",
+            file=sys.stderr,
+        )
+        return 2
+    if not math.isfinite(args.flat_std) or args.flat_std < 0.0:
+        print(
+            f"Error: --flat-std must be a finite number >= 0, got {args.flat_std!r}",
+            file=sys.stderr,
+        )
+        return 2
+
     root = Path(args.root)
     img_root = image_dir(root)
     mpath = manifest_path(root)
@@ -128,7 +148,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 1
 
-    digest = manifest_relpaths_sha256(manifest["relpath"].tolist())
+    manifest_relpaths = manifest["relpath"].tolist()
+    digest = manifest_relpaths_sha256(manifest_relpaths)
     exact_groups = find_exact_duplicates(scan.pixel_hash, scan.relpaths)
     near_candidates = find_near_duplicates(scan.dhash, max_hamming=args.max_hamming)
     confirmed_near = confirm_pairs(
@@ -154,6 +175,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         dist_matrix=dist_matrix,
         class_names=CLASS_NAMES,
         manifest_sha256=digest,
+        manifest_relpaths=manifest_relpaths,
         max_hamming=args.max_hamming,
         max_mae=args.max_mae,
         flat_std=args.flat_std,
@@ -173,6 +195,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     summary_path = write_json(summary, artifacts_dir / "eda_summary.json")
     dup_path = write_json(dup_payload, artifacts_dir / "duplicate_groups.json")
 
+    valid_relpaths = set(scan.relpaths)
+    valid_manifest = manifest[manifest["relpath"].isin(valid_relpaths)].reset_index(drop=True)
+
     written_figures: list[Path] = []
     if not args.no_figures:
         figures_dir = Path(args.figures_dir)
@@ -184,7 +209,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 ),
                 plot_sample_grid(
                     root,
-                    manifest,
+                    valid_manifest,
                     figures_dir / "02-sample-grid.png",
                     per_class=8,
                     seed=args.seed,

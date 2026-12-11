@@ -400,25 +400,31 @@
   },
   "dataset": "eurosat_rgb",
   "duplicates": {
-    "combined_group_count": 5,
-    "combined_tile_count": 321,
-    "confirmed_near_pair_count": 752,
+    "combined_group_count": 4,
+    "combined_tile_count": 12,
+    "confirmed_near_pair_count": 8,
     "cross_class_group_count": 0,
     "cross_split_overlap": {
+      "direct_train_test_pairs": 1,
+      "direct_train_val_pairs": 1,
       "exact_groups_spanning_splits": 0,
       "groups_by_split_combination": {
         "test+train+val": 1,
         "train+val": 1
       },
       "groups_spanning_splits": 2,
+      "holdout_tiles_with_direct_train_match": {
+        "test": 1,
+        "val": 1
+      },
       "split_file": "eurosat_70_15_15.json",
       "split_seed": 42,
-      "tiles_in_cross_split_groups": 313
+      "tiles_in_cross_split_groups": 5
     },
     "exact_group_count": 0,
     "exact_tile_count": 0,
     "near_candidate_pair_count": 57831,
-    "near_group_count": 5,
+    "near_group_count": 4,
     "parameters": {
       "flat_std": 2.0,
       "max_hamming": 2,

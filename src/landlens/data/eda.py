@@ -302,14 +302,18 @@ def find_near_duplicates(
     max_hamming: int = 2,
     chunk: int = 1024,
 ) -> list[tuple[int, int, int]]:
-    """Find all upper-triangle index pairs ``(i, j, dist)`` with ``hamming(h[i], h[j]) <= max_hamming``."""
+    """Find all strict upper-triangle index pairs ``(i, j, dist)`` with ``hamming <= max_hamming``."""
     h = np.asarray(hashes, dtype=np.uint64)
     if h.ndim != 1:
         raise ValueError(f"Expected 1D hash array, got shape {h.shape}")
-    if max_hamming < 0:
-        raise ValueError(f"max_hamming must be >= 0, got {max_hamming}")
-    if chunk < 1:
-        raise ValueError(f"chunk must be >= 1, got {chunk}")
+    if (
+        isinstance(max_hamming, bool)
+        or not isinstance(max_hamming, int)
+        or not 0 <= max_hamming <= 63
+    ):
+        raise ValueError(f"max_hamming must be an int in [0, 63], got {max_hamming!r}")
+    if isinstance(chunk, bool) or not isinstance(chunk, int) or chunk < 1:
+        raise ValueError(f"chunk must be >= 1, got {chunk!r}")
 
     n = int(h.shape[0])
     pairs: list[tuple[int, int, int]] = []
@@ -320,11 +324,10 @@ def find_near_duplicates(
             j1 = min(j0 + chunk, n)
             b = h[None, j0:j1]
             dists = hamming(a, b)
+            mask = dists <= max_hamming
             if i0 == j0:
-                rows_tril, cols_tril = np.tril_indices(i1 - i0)
-                dists = dists.copy()
-                dists[rows_tril, cols_tril] = 255
-            rows, cols = np.nonzero(dists <= max_hamming)
+                mask &= np.triu(np.ones_like(mask, dtype=bool), k=1)
+            rows, cols = np.nonzero(mask)
             for r, c in zip(rows.tolist(), cols.tolist(), strict=True):
                 pairs.append((i0 + r, j0 + c, int(dists[r, c])))
 
@@ -340,11 +343,16 @@ def confirm_pairs(
     max_mae: float = 4.0,
     flat_std: float = 2.0,
 ) -> list[tuple[int, int, float]]:
-    """Confirm candidate duplicate pairs via pixel MAE on ``[0, 255]``, skipping flat-tile pairs."""
-    if max_mae < 0.0:
-        raise ValueError(f"max_mae must be >= 0, got {max_mae}")
-    if flat_std < 0.0:
-        raise ValueError(f"flat_std must be >= 0, got {flat_std}")
+    """Confirm candidate duplicate pairs via pixel MAE on ``[0, 255]``.
+
+    Skips any pair where either tile is flat/near-uniform (``gray_std < flat_std``),
+    preventing flat open-water or uniform-canopy tiles from chaining through a single
+    slightly textured tile into spurious union-find clusters.
+    """
+    if isinstance(max_mae, bool) or not math.isfinite(max_mae) or max_mae < 0.0:
+        raise ValueError(f"max_mae must be a finite float >= 0, got {max_mae!r}")
+    if isinstance(flat_std, bool) or not math.isfinite(flat_std) or flat_std < 0.0:
+        raise ValueError(f"flat_std must be a finite float >= 0, got {flat_std!r}")
 
     @lru_cache(maxsize=2048)
     def _cached_load(index: int) -> np.ndarray:
@@ -352,7 +360,7 @@ def confirm_pairs(
 
     confirmed: list[tuple[int, int, float]] = []
     for i, j, _dist in pairs:
-        if float(gray_std[i]) < flat_std and float(gray_std[j]) < flat_std:
+        if float(gray_std[i]) < flat_std or float(gray_std[j]) < flat_std:
             continue
         arr_i = _cached_load(int(i))
         arr_j = _cached_load(int(j))
@@ -478,11 +486,13 @@ def _combine_groups_as_relpaths(
 def _compute_cross_split_overlap(
     groups: Sequence[Sequence[str]],
     exact_groups: Sequence[Sequence[str]],
-    relpaths: Sequence[str],
+    confirmed_near_pairs: Sequence[tuple[int, int, Any]],
+    scanned_relpaths: Sequence[str],
+    manifest_relpaths: Sequence[str],
     expected_manifest_sha256: str,
     split_path: str | Path,
 ) -> dict[str, Any] | None:
-    """Count duplicate groups spanning multiple train/val/test splits when split JSON matches."""
+    """Count duplicate groups and direct held-out matches spanning splits when split JSON matches."""
     sp = Path(split_path)
     if not sp.is_file():
         return None
@@ -495,8 +505,8 @@ def _compute_cross_split_overlap(
     relpath_to_split: dict[str, str] = {}
     for split_name, indices in splits_map.items():
         for idx in indices:
-            if 0 <= idx < len(relpaths):
-                relpath_to_split[relpaths[idx]] = split_name
+            if 0 <= idx < len(manifest_relpaths):
+                relpath_to_split[manifest_relpaths[idx]] = split_name
 
     def _summarize(group_list: Sequence[Sequence[str]]) -> tuple[int, int, dict[str, int]]:
         spanning = 0
@@ -513,10 +523,48 @@ def _compute_cross_split_overlap(
     spanning_combined, spanning_tiles, combo_counts = _summarize(groups)
     spanning_exact, _, _ = _summarize(exact_groups)
 
+    direct_val_tiles: set[str] = set()
+    direct_test_tiles: set[str] = set()
+    direct_train_val_pairs = 0
+    direct_train_test_pairs = 0
+
+    for i, j, _mae in confirmed_near_pairs:
+        rp_i = scanned_relpaths[int(i)]
+        rp_j = scanned_relpaths[int(j)]
+        sp_i = relpath_to_split.get(rp_i)
+        sp_j = relpath_to_split.get(rp_j)
+        if sp_i == "train" and sp_j == "val":
+            direct_val_tiles.add(rp_j)
+            direct_train_val_pairs += 1
+        elif sp_j == "train" and sp_i == "val":
+            direct_val_tiles.add(rp_i)
+            direct_train_val_pairs += 1
+        elif sp_i == "train" and sp_j == "test":
+            direct_test_tiles.add(rp_j)
+            direct_train_test_pairs += 1
+        elif sp_j == "train" and sp_i == "test":
+            direct_test_tiles.add(rp_i)
+            direct_train_test_pairs += 1
+
+    for grp in exact_groups:
+        grp_splits = {rp: relpath_to_split.get(rp) for rp in grp}
+        if "train" in grp_splits.values():
+            for rp, sp_name in grp_splits.items():
+                if sp_name == "val":
+                    direct_val_tiles.add(rp)
+                elif sp_name == "test":
+                    direct_test_tiles.add(rp)
+
     return {
+        "direct_train_test_pairs": direct_train_test_pairs,
+        "direct_train_val_pairs": direct_train_val_pairs,
         "exact_groups_spanning_splits": spanning_exact,
         "groups_by_split_combination": combo_counts,
         "groups_spanning_splits": spanning_combined,
+        "holdout_tiles_with_direct_train_match": {
+            "test": len(direct_test_tiles),
+            "val": len(direct_val_tiles),
+        },
         "split_file": sp.as_posix() if not sp.is_absolute() else sp.name,
         "split_seed": data.get("split_seed"),
         "tiles_in_cross_split_groups": spanning_tiles,
@@ -567,13 +615,15 @@ def build_summary(
     *,
     class_names: Sequence[str] = CLASS_NAMES,
     manifest_sha256: str | None = None,
+    manifest_relpaths: Sequence[str] | None = None,
     max_hamming: int = 2,
     max_mae: float = 4.0,
     flat_std: float = 2.0,
     split_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Build the JSON-serializable payload for ``eda_summary.json``."""
-    digest = manifest_sha256 or manifest_relpaths_sha256(scan.relpaths)
+    full_relpaths = list(manifest_relpaths) if manifest_relpaths is not None else scan.relpaths
+    digest = manifest_sha256 or manifest_relpaths_sha256(full_relpaths)
     num_classes = len(class_names)
 
     class_counts: dict[str, int] = {}
@@ -636,7 +686,9 @@ def build_summary(
         cross_split_overlap = _compute_cross_split_overlap(
             combined_groups,
             exact_groups,
+            confirmed_near_pairs,
             scan.relpaths,
+            full_relpaths,
             digest,
             split_path,
         )
@@ -910,7 +962,16 @@ def plot_sample_grid(
                     fontweight="bold",
                 )
 
-    fig.subplots_adjust(left=0.24, right=0.99, top=0.945, bottom=0.01, wspace=0.06, hspace=0.08)
+    fig.text(
+        0.99,
+        0.004,
+        "Contains modified Copernicus Sentinel data [2015-2018]",
+        ha="right",
+        va="bottom",
+        fontsize=6.5,
+        color="#4a5568",
+    )
+    fig.subplots_adjust(left=0.24, right=0.99, top=0.945, bottom=0.03, wspace=0.06, hspace=0.08)
     return _save_figure(fig, out)
 
 
@@ -1132,7 +1193,16 @@ def plot_duplicate_examples(
                     fontweight="bold",
                 )
 
-    fig.subplots_adjust(left=0.20, right=0.98, top=0.92, bottom=0.03, wspace=0.14, hspace=0.45)
+    fig.text(
+        0.98,
+        0.006,
+        "Contains modified Copernicus Sentinel data [2015-2018]",
+        ha="right",
+        va="bottom",
+        fontsize=6.5,
+        color="#4a5568",
+    )
+    fig.subplots_adjust(left=0.20, right=0.98, top=0.92, bottom=0.06, wspace=0.14, hspace=0.45)
     return _save_figure(fig, out)
 
 

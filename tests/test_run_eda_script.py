@@ -169,3 +169,77 @@ def test_run_eda_missing_or_invalid_dataset_exits_1(
     assert rc_empty == 1
     err_empty = capsys.readouterr().err
     assert "scripts/download_data.py" in err_empty
+
+    # Invalid CLI thresholds -> exit 2
+    assert mod.main(["--max-hamming", "64"]) == 2
+    assert mod.main(["--max-mae", "nan"]) == 2
+    assert mod.main(["--flat-std", "-1"]) == 2
+
+
+def test_run_eda_corrupt_early_tile_preserves_split_alignment(tmp_path: Path) -> None:
+    """An early corrupt tile must not shift split indices in cross-split overlap reporting."""
+    mod = _load_run_eda_module()
+    data_root = tmp_path / "data"
+    img_root = image_dir(data_root)
+
+    # Index 0 is corrupt; indices 1 and 2 are exact duplicates placed in train (not cross-split)
+    rng = np.random.default_rng(7)
+    base_tile = rng.integers(0, 256, size=(64, 64, 3), dtype=np.uint8)
+    other_tile = rng.integers(0, 256, size=(64, 64, 3), dtype=np.uint8)
+
+    corrupt_path = img_root / "AnnualCrop" / "AnnualCrop_0.jpg"
+    corrupt_path.parent.mkdir(parents=True, exist_ok=True)
+    corrupt_path.write_bytes(b"not-a-jpeg")
+
+    for name, arr in (
+        ("AnnualCrop_1.jpg", base_tile),
+        ("AnnualCrop_2.jpg", base_tile),
+        ("AnnualCrop_3.jpg", other_tile),
+    ):
+        Image.fromarray(arr).save(img_root / "AnnualCrop" / name, format="JPEG")
+
+    relpaths = [
+        "AnnualCrop/AnnualCrop_0.jpg",
+        "AnnualCrop/AnnualCrop_1.jpg",
+        "AnnualCrop/AnnualCrop_2.jpg",
+        "AnnualCrop/AnnualCrop_3.jpg",
+    ]
+    records = [
+        ImageRecord(i, rp, 0, "AnnualCrop", "0" * 64, 64, 64, "RGB")
+        for i, rp in enumerate(relpaths)
+    ]
+    write_manifest(records, manifest_path(data_root))
+
+    split_path = tmp_path / "splits.json"
+    split_path.write_text(
+        json.dumps(
+            {
+                "manifest_sha256": manifest_relpaths_sha256(relpaths),
+                "split_seed": 42,
+                "splits": {"train": [1, 2], "val": [0], "test": [3]},
+            }
+        ),
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    art_dir = tmp_path / "artifacts"
+    figs_dir = tmp_path / "figures"
+    rc = mod.main(
+        [
+            "--root",
+            str(data_root),
+            "--splits",
+            str(split_path),
+            "--artifacts-dir",
+            str(art_dir),
+            "--figures-dir",
+            str(figs_dir),
+        ]
+    )
+    assert rc == 0
+    summary = json.loads((art_dir / "eda_summary.json").read_text(encoding="utf-8"))
+    overlap = summary["duplicates"]["cross_split_overlap"]
+    # Both duplicates (indices 1 & 2) are in train, so zero cross-split overlap!
+    assert overlap["groups_spanning_splits"] == 0
+    assert overlap["holdout_tiles_with_direct_train_match"] == {"test": 0, "val": 0}

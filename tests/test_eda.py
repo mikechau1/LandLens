@@ -233,6 +233,37 @@ def test_scan_dataset_quality_and_duplicates(tmp_path: Path) -> None:
     ]
 
 
+def test_confirm_pairs_blocks_flat_tile_chaining_and_validates_bounds() -> None:
+    """Flat tile A must never chain with flat tile C through a textured bridge tile B."""
+    flat_a = np.full((64, 64, 3), 40, dtype=np.uint8)
+    bridge_b = np.full((64, 64, 3), 40, dtype=np.uint8)
+    bridge_b[:32, :, :] = 45  # gray_std == 2.5 >= 2.0
+    flat_c = np.full((64, 64, 3), 41, dtype=np.uint8)
+    imgs = [flat_a, bridge_b, flat_c]
+    gray_std = np.array([0.0, 2.5, 0.0], dtype=np.float64)
+
+    confirmed = confirm_pairs(
+        [(0, 1, 0), (1, 2, 0), (0, 2, 0)],
+        load_fn=lambda i: imgs[i],
+        gray_std=gray_std,
+        max_mae=4.0,
+        flat_std=2.0,
+    )
+    assert confirmed == []
+    assert group_pairs(confirmed, 3) == []
+
+    # Bounds and non-finite validation
+    hashes = np.array([0, 1], dtype=np.uint64)
+    with pytest.raises(ValueError, match="max_hamming"):
+        find_near_duplicates(hashes, max_hamming=64)
+    with pytest.raises(ValueError, match="max_hamming"):
+        find_near_duplicates(hashes, max_hamming=255)
+    with pytest.raises(ValueError, match="max_mae"):
+        confirm_pairs([], lambda i: flat_a, gray_std, max_mae=float("nan"))
+    with pytest.raises(ValueError, match="flat_std"):
+        confirm_pairs([], lambda i: flat_a, gray_std, flat_std=float("inf"))
+
+
 def test_scan_dataset_error_cases(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError, match="image directory not found"):
         scan_dataset(tmp_path)
@@ -256,16 +287,16 @@ def test_duplicate_helpers_validation_and_edge_cases() -> None:
 
     with pytest.raises(ValueError, match="Expected 1D hash array"):
         find_near_duplicates(np.zeros((2, 2), dtype=np.uint64))
-    with pytest.raises(ValueError, match="max_hamming must be >= 0"):
+    with pytest.raises(ValueError, match="max_hamming must be"):
         find_near_duplicates(np.zeros(2, dtype=np.uint64), max_hamming=-1)
     with pytest.raises(ValueError, match="chunk must be >= 1"):
         find_near_duplicates(np.zeros(2, dtype=np.uint64), chunk=0)
 
     # confirm_pairs validation & shape-mismatch skip
     gray_std = np.array([10.0, 10.0])
-    with pytest.raises(ValueError, match="max_mae must be >= 0"):
+    with pytest.raises(ValueError, match="max_mae must be"):
         confirm_pairs([], lambda _: np.zeros((2, 2, 3)), gray_std, max_mae=-0.1)
-    with pytest.raises(ValueError, match="flat_std must be >= 0"):
+    with pytest.raises(ValueError, match="flat_std must be"):
         confirm_pairs([], lambda _: np.zeros((2, 2, 3)), gray_std, flat_std=-0.1)
 
     shapes = [np.zeros((4, 4, 3), dtype=np.uint8), np.zeros((8, 8, 3), dtype=np.uint8)]
