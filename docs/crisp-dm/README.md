@@ -1,0 +1,12 @@
+# LandLens CRISP-DM Documentation
+
+LandLens follows the six phases of CRISP-DM (Chapman et al., 2000), with one focused document per phase:
+
+| # | Phase | Document | Status |
+|---|---|---|---|
+| 1 | Business Understanding | [01-business-understanding.md](01-business-understanding.md) | Draft (M1-04) |
+| 2 | Data Understanding | `02-data-understanding.md` | Planned (M2-03) |
+| 3 | Data Preparation | `03-data-preparation.md` | Planned (M2-08) |
+| 4 | Modeling | `04-modeling.md` | Planned (M4-07) |
+| 5 | Evaluation | `05-evaluation.md` | Planned (M5-08) |
+| 6 | Deployment | `06-deployment.md` | Planned (M7-08) |

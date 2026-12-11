@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint-test:
+    name: Lint & test (CPU, py3.12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      UV_PYTHON: "3.12"
+      PYTHONHASHSEED: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install (CPU-only PyTorch, locked)
+        run: uv sync --locked --extra cpu --extra dev
+
+      - name: Verify CPU torch & package import
+        run: |
+          uv run --no-sync python -c "import landlens, torch; assert not torch.cuda.is_available(); assert '+cpu' in torch.__version__, torch.__version__; print(landlens.__version__, torch.__version__)"
+
+      - name: Ruff lint
+        run: uv run --no-sync ruff check --output-format=github .
+
+      - name: Ruff format check
+        run: uv run --no-sync ruff format --check --diff .
+
+      - name: Cache pre-commit envs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ runner.os }}-${{ hashFiles('.pre-commit-config.yaml') }}
+
+      - name: Hygiene hooks (ruff already run above)
+        run: uv run --no-sync pre-commit run --all-files --show-diff-on-failure
+        env:
+          SKIP: ruff,ruff-format
+
+      - name: Tests
+        run: uv run --no-sync pytest --cov=landlens --cov-report=term-missing

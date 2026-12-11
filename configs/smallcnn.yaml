@@ -1,0 +1,6 @@
+_base_: base.yaml
+model:
+  name: smallcnn
+  pretrained: false
+optimizer:
+  lr: 1.0e-3

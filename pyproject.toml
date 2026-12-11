@@ -1,0 +1,121 @@
+[build-system]
+requires = ["hatchling==1.27.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "landlens"
+version = "0.1.0"
+description = "Land use classification of Sentinel-2 (EuroSAT RGB) tiles, with transfer-learning and augmentation ablations."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+authors = [{ name = "Mike Chau" }]
+dependencies = [
+    "numpy==2.2.6",
+    "pandas==2.3.0",
+    "pillow==11.2.1",
+    "pyyaml==6.0.2",
+    "matplotlib==3.10.3",
+    "scikit-learn==1.7.0",
+    "tensorboard==2.19.0",
+    "tqdm==4.67.1",
+]
+
+[project.optional-dependencies]
+# Exactly one of `cpu` / `cu126` must be selected to get PyTorch.
+cpu = ["torch==2.7.1", "torchvision==0.22.1"]
+cu126 = ["torch==2.7.1", "torchvision==0.22.1"]
+dev = [
+    "ruff==0.12.0",            # keep identical to .pre-commit-config.yaml rev
+    "pytest==8.4.1",
+    "pytest-cov==6.2.1",
+    "pre-commit==4.2.0",
+    "nbstripout==0.8.1",
+    "ipykernel==6.29.5",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/landlens"]
+
+# ---------------------------------------------------------------- uv
+[tool.uv]
+required-version = ">=0.8.0"
+environments = [
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+]
+conflicts = [[{ extra = "cpu" }, { extra = "cu126" }]]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-cu126", extra = "cu126" },
+]
+torchvision = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-cu126", extra = "cu126" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort
+    "B",        # bugbear
+    "UP",       # pyupgrade
+    "N",        # pep8-naming
+    "SIM",      # simplify
+    "C4",       # comprehensions
+    "PT",       # pytest style
+    "NPY",      # numpy-specific
+    "RUF",      # ruff-specific (incl. RUF100 unused-noqa)
+]
+ignore = [
+    "E501",  # line length handled by formatter
+    "N803",  # argument names like X (ML convention)
+    "N806",  # variable names like X, W
+    "N812",  # `import torch.nn.functional as F`
+]
+
+[tool.ruff.lint.per-file-ignores]
+"notebooks/**/*.ipynb" = ["E402", "B018"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["landlens"]
+
+[tool.ruff.format]
+quote-style = "double"
+docstring-code-format = true
+
+# ---------------------------------------------------------------- pytest / coverage
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
+markers = [
+    "slow: takes more than a few seconds",
+    "gpu: requires a CUDA device (skipped in CI)",
+]
+
+[tool.coverage.run]
+source = ["landlens"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 80
