@@ -58,6 +58,18 @@ pip install -e ".[dev]"
 pip does not read `uv.lock`; versions of transitive dependencies may differ.
 </details>
 
+### Dataset download
+Download and verify the EuroSAT RGB dataset (27,000 64×64 RGB tiles, ~90 MB) into `data/eurosat/2750`:
+
+```bash
+uv run python scripts/download_data.py                  # download & verify (auto mirror fallback)
+uv run python scripts/download_data.py --verify-only    # verify existing dataset & manifest
+uv run python scripts/download_data.py --archive PATH   # install from a manually downloaded zip
+```
+
+- Uses pinned `torchvision==0.22.1` first, automatically falling back to the Zenodo (`EuroSAT_RGB.zip`) and DFKI (`EuroSAT.zip`) mirrors if unavailable.
+- Behind a corporate proxy or custom TLS CA, set `SSL_CERT_FILE=/path/to/ca-bundle.pem` rather than disabling SSL verification.
+
 ## Development
 ```bash
 uv run ruff check .          # lint

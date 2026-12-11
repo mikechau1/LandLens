@@ -1,0 +1,59 @@
+{
+  "dataset": "eurosat_rgb",
+  "exact_groups": [],
+  "groups": [
+    [
+      "SeaLake/SeaLake_1162.jpg",
+      "SeaLake/SeaLake_2874.jpg"
+    ],
+    [
+      "SeaLake/SeaLake_1240.jpg",
+      "SeaLake/SeaLake_1395.jpg",
+      "SeaLake/SeaLake_2081.jpg",
+      "SeaLake/SeaLake_2666.jpg",
+      "SeaLake/SeaLake_2776.jpg"
+    ],
+    [
+      "SeaLake/SeaLake_182.jpg",
+      "SeaLake/SeaLake_203.jpg",
+      "SeaLake/SeaLake_2281.jpg"
+    ],
+    [
+      "SeaLake/SeaLake_2310.jpg",
+      "SeaLake/SeaLake_648.jpg"
+    ]
+  ],
+  "manifest_sha256": "11952afe4100bd10be7ca5b25bb7dabff15106ec2d41b59100000d6c112befb2",
+  "near_groups": [
+    [
+      "SeaLake/SeaLake_1162.jpg",
+      "SeaLake/SeaLake_2874.jpg"
+    ],
+    [
+      "SeaLake/SeaLake_1240.jpg",
+      "SeaLake/SeaLake_1395.jpg",
+      "SeaLake/SeaLake_2081.jpg",
+      "SeaLake/SeaLake_2666.jpg",
+      "SeaLake/SeaLake_2776.jpg"
+    ],
+    [
+      "SeaLake/SeaLake_182.jpg",
+      "SeaLake/SeaLake_203.jpg",
+      "SeaLake/SeaLake_2281.jpg"
+    ],
+    [
+      "SeaLake/SeaLake_2310.jpg",
+      "SeaLake/SeaLake_648.jpg"
+    ]
+  ],
+  "num_exact_groups": 0,
+  "num_groups": 4,
+  "num_near_groups": 4,
+  "num_tiles_in_groups": 12,
+  "parameters": {
+    "flat_std": 2.0,
+    "max_hamming": 2,
+    "max_mae": 4.0
+  },
+  "schema_version": 1
+}
