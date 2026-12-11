@@ -7,7 +7,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -56,3 +56,9 @@ jobs:
 
       - name: Tests
         run: uv run --no-sync pytest --cov=landlens --cov-report=term-missing
+
+      - name: Verify wheel build & bundled metadata
+        run: |
+          uv build --wheel --out-dir dist-ci
+          python -c "import glob, zipfile; zf = zipfile.ZipFile(glob.glob('dist-ci/*.whl')[0]); names = set(zf.namelist()); assert 'landlens/data/class_names.json' in names; assert 'landlens/data/_bundled/eurosat_70_15_15.json' in names; assert 'landlens/data/_bundled/eurosat_train_stats.json' in names; print('Wheel contents verified:', len(names), 'files')"
+          rm -rf dist-ci
