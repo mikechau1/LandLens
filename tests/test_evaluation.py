@@ -101,7 +101,9 @@ def test_val_evaluation_writes_all_outputs_consistent_with_training(
     assert report["metrics"]["macro_f1"] == pytest.approx(
         best["val_metrics"]["macro_f1"], abs=1e-12
     )
-    assert report["metrics"]["ece"] == pytest.approx(best["val_metrics"]["ece"], abs=1e-9)
+    # The trainer bins float32 softmax confidences and the evaluator float64 ones, so ECE agrees
+    # to float32 precision (observed |diff| ~2e-9 on Linux CI), not bit-for-bit.
+    assert report["metrics"]["ece"] == pytest.approx(best["val_metrics"]["ece"], abs=1e-6)
 
     npz = np.load(out / PREDICTIONS_NPZ)
     assert npz["logits"].shape == (30, 10)
