@@ -81,6 +81,8 @@ uv run python scripts/print_model.py --config configs/smallcnn.yaml --summary-on
 uv run python scripts/train.py --config configs/resnet18.yaml -o seed=1 -o data.train_fraction=0.1
 uv run python scripts/train.py --config configs/resnet18.yaml -o seed=1 -o data.train_fraction=0.1 --resume
 uv run python scripts/evaluate.py --config configs/resnet18.yaml -o seed=1 -o data.train_fraction=0.1   # val split
+uv run python scripts/run_ablation.py --dry-run                     # 36-run grid + 6 control runs, status and time estimate
+uv run python scripts/run_ablation.py -o train.device=cuda          # train + validate every unfinished run (resumable)
 ```
 
 Config notes:
