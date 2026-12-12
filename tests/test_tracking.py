@@ -205,3 +205,42 @@ def test_from_config_failure_cleans_up_partial_dir(
     with ExperimentLogger.from_config(cfg) as lg:
         lg.log_scalar("train/loss", 1.0, 0)
     assert (cfg.run_dir / "meta.json").is_file()
+
+
+def _scalar_steps(run_dir: Path, tag: str) -> dict[int, float]:
+    acc = EventAccumulator(str(run_dir))
+    acc.Reload()
+    return {e.step: e.value for e in acc.Scalars(tag)}
+
+
+def test_resume_reopens_run_and_purges_events_after_checkpoint(tmp_path: Path) -> None:
+    cfg = Config.from_dict({"logging": {"runs_dir": str(tmp_path / "runs")}})
+    with ExperimentLogger.from_config(cfg) as logger:
+        for step in range(1, 6):
+            logger.log_scalar("train/loss", float(step), step)
+    config_before = (cfg.run_dir / "config.yaml").read_text(encoding="utf-8")
+
+    with ExperimentLogger.from_config(cfg, resume=True, purge_step=3) as logger:
+        logger.log_scalar("train/loss", 30.0, 3)
+        logger.log_scalar("train/loss", 40.0, 4)
+
+    assert _scalar_steps(cfg.run_dir, "train/loss") == {1: 1.0, 2: 2.0, 3: 30.0, 4: 40.0}
+    assert (cfg.run_dir / "config.yaml").read_text(encoding="utf-8") == config_before
+
+
+def test_resume_rejects_bad_requests_and_releases_lock(tmp_path: Path) -> None:
+    cfg = Config.from_dict({"logging": {"runs_dir": str(tmp_path / "runs")}})
+    with pytest.raises(FileNotFoundError, match="Cannot resume"):
+        ExperimentLogger(cfg.run_dir, resume=True)
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        ExperimentLogger(cfg.run_dir, resume=True, overwrite=True)
+    with pytest.raises(ValueError, match="purge_step"):
+        ExperimentLogger(cfg.run_dir, purge_step=3)
+
+    ExperimentLogger.from_config(cfg).close()
+    other = cfg.with_overrides("optimizer.lr=0.5")
+    with pytest.raises(ValueError, match=r"config\.yaml differs"):
+        ExperimentLogger.from_config(other, resume=True)
+    # The failed resume released the lock and left the run intact.
+    ExperimentLogger.from_config(cfg, resume=True).close()
+    assert (cfg.run_dir / "config.yaml").is_file()
