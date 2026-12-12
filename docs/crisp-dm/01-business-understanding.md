@@ -96,7 +96,7 @@ Because the primary 36-run grid compares an ImageNet-pretrained `resnet18` (defa
 
 - **H1a (Primary practical contrast — 36-run grid):** Fine-tuning an ImageNet-pretrained `resnet18` outperforms a compact `smallcnn` trained from scratch.
   - Effect size: $\Delta_{1a} = \text{F1}(\text{resnet18, pretrained}) - \text{F1}(\text{smallcnn, scratch})$ across 18 paired runs (`augmentation × train_fraction × seed`).
-  - *Internal-validity note:* $\Delta_{1a}$ measures the combined gain of adopting an ImageNet-pretrained ResNet-18 over a compact from-scratch CNN (pretraining + architecture + learning rate + head dropout, `0.3` for `smallcnn` vs. `0.0` for `resnet18`).
+  - *Internal-validity note:* $\Delta_{1a}$ measures the combined gain of adopting an ImageNet-pretrained ResNet-18 over a compact from-scratch CNN (pretraining + architecture + learning rate + head dropout, `0.3` for `smallcnn` vs. `0.0` for `resnet18` + input resolution, native `64×64` for `smallcnn` vs. upsampled `128×128` for `resnet18`; see [ADR 0001](../adr/0001-resnet18-input-size.md)).
 - **H1b (Isolated transfer-learning control — 6 control runs):** Under a **matched `resnet18` architecture and identical training protocol/hyperparameters**, ImageNet pretraining outperforms random initialization (`pretrained: false`, logged under `experiment: ablation_control` with `_tag-scratch` so run paths never collide).
   - Effect size: $\Delta_{1b} = \text{F1}(\text{resnet18, pretrained}) - \text{F1}(\text{resnet18, scratch})$ paired across 3 seeds at `10%` and `100%` training data (`aug-on`).
   - Null hypotheses: $H_{0,1a}: \Delta_{1a} \le 0$ and $H_{0,1b}: \Delta_{1b} \le 0$.
@@ -216,7 +216,7 @@ Measured on CPU-only serving hardware (2 vCPU host, 64×64 RGB tile input):
 
 - **Compute:** Local development uses a single NVIDIA GeForce RTX 2070 (8 GB VRAM); GitHub Actions CI runs CPU-only Linux (`ubuntu-latest`). The 36-run ablation is budgeted at ≤ 3 GPU-hours total (to be benchmarked during M3 sanity checks).
 - **Time & budget:** Individual student project targeting free or low-cost web hosting and on-demand cloud GPU tiers with strict runtime/budget guardrails.
-- **Input resolution:** Native EuroSAT tiles are 64×64 px, whereas torchvision's ImageNet ResNet-18 was pretrained at 224×224 px. Whether to classify at native 64×64 or upsample (and its impact on accuracy, CPU latency, and Grad-CAM spatial resolution) will be decided and documented in M3-02.
+- **Input resolution:** Native EuroSAT tiles are 64×64 px, whereas torchvision's ImageNet ResNet-18 was pretrained at 224×224 px. M3-02 decided to fine-tune and serve `resnet18` on tiles bilinearly upsampled to `128×128` (`smallcnn` stays at native `64×64`), based on measured accuracy, CPU latency, training cost, and Grad-CAM resolution; see [ADR 0001](../adr/0001-resnet18-input-size.md).
 - **Data & licensing:** EuroSAT is MIT-licensed; outputs using Sentinel-2 imagery must include Copernicus attribution (*"Contains modified Copernicus Sentinel data"*). For the external OOD check (M5-05), Google Maps / Google Earth Additional Terms restrict copying, downloading, and derivative use unless covered by Google's permissions or applicable law; before collecting or publishing any screenshots in M5-05, verify compliance with Google's permission guidelines (or substitute openly licensed non-EuroSAT imagery such as non-European Sentinel-2 tiles, USGS NAIP, or OpenAerialMap under public-domain / CC-BY terms if figures will be published).
 
 ---
