@@ -2,5 +2,6 @@ _base_: base.yaml
 model:
   name: smallcnn
   pretrained: false
+  dropout: 0.3   # before the linear head; Risk R5 (overfitting in the 10% cells)
 optimizer:
   lr: 1.0e-3

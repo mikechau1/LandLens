@@ -77,6 +77,7 @@ uv run ruff format .         # format
 uv run pytest                # tests
 uv run pre-commit run --all-files
 uv run python scripts/print_config.py --config configs/resnet18.yaml -o seed=1
+uv run python scripts/print_model.py --config configs/smallcnn.yaml --summary-only   # parameter count
 ```
 
 Config notes:
