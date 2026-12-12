@@ -1,0 +1,70 @@
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# ---------- Virtual environments ----------
+.venv/
+venv/
+env/
+ENV/
+
+# ---------- Dataset (never commit) ----------
+data/*
+!data/.gitkeep
+*.zip
+*.tar
+*.tar.gz
+EuroSAT*/
+2750/
+
+# ---------- Model checkpoints ----------
+# Keep only final weights in checkpoints/final/; ignore intermediate checkpoints.
+checkpoints/*
+!checkpoints/.gitkeep
+!checkpoints/final/
+
+# ---------- TensorBoard / logs ----------
+# Keep only curated event logs in logs/selected/.
+logs/*
+!logs/.gitkeep
+!logs/selected/
+/runs/
+*.log
+
+# ---------- Results ----------
+# results/ is committed (CSVs, JSON metrics, figures); scratch output is not.
+results/tmp/
+
+# ---------- Temporary files ----------
+tmp/
+temp/
+*.tmp
+*.bak
+*.swp
+.gradio/
+gradio_cached_examples/
+flagged/
+
+# ---------- Secrets / environment ----------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+service-account*.json
+*credentials*.json
+gcp-key*.json
+.huggingface/
+
+# ---------- IDE / OS ----------
+.vscode/
+.idea/
+*.code-workspace
+.DS_Store
+Thumbs.db
+desktop.ini
