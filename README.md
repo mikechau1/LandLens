@@ -78,6 +78,8 @@ uv run pytest                # tests
 uv run pre-commit run --all-files
 uv run python scripts/print_config.py --config configs/resnet18.yaml -o seed=1
 uv run python scripts/print_model.py --config configs/smallcnn.yaml --summary-only   # parameter count
+uv run python scripts/train.py --config configs/resnet18.yaml -o seed=1 -o data.train_fraction=0.1
+uv run python scripts/train.py --config configs/resnet18.yaml -o seed=1 -o data.train_fraction=0.1 --resume
 ```
 
 Config notes:
@@ -97,7 +99,8 @@ Config notes:
 ## Experiment conventions
 - Run name: `{model}_aug-{on|off}_frac-{pct}_seed-{n}[_tag-{tag}]` (standard ablation uses `pct` in `{10, 50, 100}`; non-grid variants such as tuning or control runs should set a distinct `logging.tag` or `logging.experiment`).
 - TensorBoard: `runs/<experiment>/<run_name>/` (with `config.yaml`, `meta.json`); view with `uv run tensorboard --logdir runs`
-- Checkpoints: `checkpoints/<experiment>/<run_name>/`
+- Checkpoints: `checkpoints/<experiment>/<run_name>/` with `best.pt` (highest validation macro F1; weights, config, class names, normalization, git SHA) and `last.pt` (full state for `--resume`)
+- Per-run outputs in `runs/<experiment>/<run_name>/`: TensorBoard events (x-axis = optimizer step), `history.jsonl` (one row per epoch), and `summary.json`
 
 ## Data & attribution
 EuroSAT (Helber et al., 2019), MIT license. Contains modified Copernicus Sentinel data.

@@ -19,7 +19,7 @@ from torch.utils.tensorboard import SummaryWriter
 from torch.utils.tensorboard.summary import hparams as hparams_summary
 
 import landlens
-from landlens.config import Config, save_config
+from landlens.config import Config, load_config, save_config
 
 if TYPE_CHECKING:
     import matplotlib.figure
@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 # Standard scalar tags shared across training and evaluation scripts.
 TAG_TRAIN_LOSS = "train/loss"
 TAG_TRAIN_ACC = "train/acc"
+TAG_TRAIN_MACRO_F1 = "train/macro_f1"
 TAG_VAL_LOSS = "val/loss"
 TAG_VAL_ACC = "val/acc"
 TAG_VAL_MACRO_F1 = "val/macro_f1"
@@ -184,8 +185,20 @@ class ExperimentLogger:
         run_dir: str | Path,
         *,
         overwrite: bool = False,
+        resume: bool = False,
+        purge_step: int | None = None,
         flush_secs: int = 30,
     ) -> None:
+        """Claim ``run_dir`` (new by default) under an exclusive OS file lock.
+
+        With ``resume=True`` the existing run directory is reopened instead, and TensorBoard
+        discards events at ``step >= purge_step`` (e.g. logged after the checkpoint being
+        resumed). A resumed directory is never deleted on failure.
+        """
+        if overwrite and resume:
+            raise ValueError("overwrite and resume are mutually exclusive")
+        if purge_step is not None and not resume:
+            raise ValueError("purge_step requires resume=True")
         target = Path(run_dir)
         if target == target.parent:
             raise ValueError(f"Refusing to use filesystem root as run_dir: {target}")
@@ -197,6 +210,20 @@ class ExperimentLogger:
         self.run_dir: Path = target
         self.config: Config | None = None
         self._closed: bool = False
+
+        if resume:
+            try:
+                if not target.is_dir():
+                    raise FileNotFoundError(f"Cannot resume: run directory not found: {target}")
+                self.writer = SummaryWriter(
+                    log_dir=str(target), flush_secs=flush_secs, purge_step=purge_step
+                )
+            except Exception:
+                _release_run_lock(self._lock_fd)
+                self._lock_fd = None
+                self._closed = True
+                raise
+            return
 
         try:
             if overwrite and target.exists():
@@ -233,9 +260,30 @@ class ExperimentLogger:
         cfg: Config,
         *,
         overwrite: bool = False,
+        resume: bool = False,
+        purge_step: int | None = None,
         flush_secs: int = 30,
     ) -> "ExperimentLogger":
-        """Create a logger at ``cfg.run_dir``, saving ``config.yaml`` and ``meta.json``."""
+        """Create a logger at ``cfg.run_dir``, saving ``config.yaml`` and ``meta.json``.
+
+        With ``resume=True`` the existing run is reopened; its saved ``config.yaml`` must
+        equal ``cfg`` (``ValueError`` otherwise) and is left unchanged.
+        """
+        if resume:
+            logger = cls(cfg.run_dir, resume=True, purge_step=purge_step, flush_secs=flush_secs)
+            try:
+                saved = load_config(logger.run_dir / "config.yaml")
+                if saved != cfg:
+                    raise ValueError(
+                        f"Cannot resume {logger.run_dir}: config.yaml differs from the "
+                        "requested config"
+                    )
+                logger.config = cfg
+            except Exception:
+                logger.close()
+                raise
+            return logger
+
         logger = cls(cfg.run_dir, overwrite=overwrite, flush_secs=flush_secs)
         try:
             logger.config = cfg
