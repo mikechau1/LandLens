@@ -80,6 +80,7 @@ uv run python scripts/print_config.py --config configs/resnet18.yaml -o seed=1
 uv run python scripts/print_model.py --config configs/smallcnn.yaml --summary-only   # parameter count
 uv run python scripts/train.py --config configs/resnet18.yaml -o seed=1 -o data.train_fraction=0.1
 uv run python scripts/train.py --config configs/resnet18.yaml -o seed=1 -o data.train_fraction=0.1 --resume
+uv run python scripts/evaluate.py --config configs/resnet18.yaml -o seed=1 -o data.train_fraction=0.1   # val split
 ```
 
 Config notes:
@@ -101,6 +102,7 @@ Config notes:
 - TensorBoard: `runs/<experiment>/<run_name>/` (with `config.yaml`, `meta.json`); view with `uv run tensorboard --logdir runs`
 - Checkpoints: `checkpoints/<experiment>/<run_name>/` with `best.pt` (highest validation macro F1; weights, config, class names, normalization, git SHA) and `last.pt` (full state for `--resume`)
 - Per-run outputs in `runs/<experiment>/<run_name>/`: TensorBoard events (x-axis = optimizer step), `history.jsonl` (one row per epoch), and `summary.json`
+- Evaluation outputs in `runs/<experiment>/<run_name>/eval/<split>/`: `metrics.json` (stable schema for aggregation), `confusion_matrix.{csv,png}`, `predictions.csv` and `predictions.npz` (exact logits per tile). The test split is evaluated only with `--split test`, after all choices are frozen.
 
 ## Data & attribution
 EuroSAT (Helber et al., 2019), MIT license. Contains modified Copernicus Sentinel data.
