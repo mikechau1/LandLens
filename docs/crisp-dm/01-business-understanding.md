@@ -96,7 +96,7 @@ Because the primary 36-run grid compares an ImageNet-pretrained `resnet18` (defa
 
 - **H1a (Primary practical contrast — 36-run grid):** Fine-tuning an ImageNet-pretrained `resnet18` outperforms a compact `smallcnn` trained from scratch.
   - Effect size: $\Delta_{1a} = \text{F1}(\text{resnet18, pretrained}) - \text{F1}(\text{smallcnn, scratch})$ across 18 paired runs (`augmentation × train_fraction × seed`).
-  - *Internal-validity note:* $\Delta_{1a}$ measures the combined gain of adopting an ImageNet-pretrained ResNet-18 over a compact from-scratch CNN (pretraining + architecture + learning rate).
+  - *Internal-validity note:* $\Delta_{1a}$ measures the combined gain of adopting an ImageNet-pretrained ResNet-18 over a compact from-scratch CNN (pretraining + architecture + learning rate + head dropout, `0.3` for `smallcnn` vs. `0.0` for `resnet18`).
 - **H1b (Isolated transfer-learning control — 6 control runs):** Under a **matched `resnet18` architecture and identical training protocol/hyperparameters**, ImageNet pretraining outperforms random initialization (`pretrained: false`, logged under `experiment: ablation_control` with `_tag-scratch` so run paths never collide).
   - Effect size: $\Delta_{1b} = \text{F1}(\text{resnet18, pretrained}) - \text{F1}(\text{resnet18, scratch})$ paired across 3 seeds at `10%` and `100%` training data (`aug-on`).
   - Null hypotheses: $H_{0,1a}: \Delta_{1a} \le 0$ and $H_{0,1b}: \Delta_{1b} \le 0$.
