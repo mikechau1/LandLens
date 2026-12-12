@@ -7,6 +7,7 @@ from landlens.models.factory import (
     build_model,
     count_parameters,
 )
+from landlens.models.resnet import build_resnet18
 from landlens.models.smallcnn import SmallCNN
 
 __all__ = [
@@ -15,5 +16,6 @@ __all__ = [
     "ParameterCount",
     "SmallCNN",
     "build_model",
+    "build_resnet18",
     "count_parameters",
 ]

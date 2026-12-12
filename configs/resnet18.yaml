@@ -2,5 +2,7 @@ _base_: base.yaml
 model:
   name: resnet18
   pretrained: true
+data:
+  image_size: 128   # bilinear upsample of 64x64 tiles; decision in docs/adr/0001-resnet18-input-size.md
 optimizer:
   lr: 3.0e-4   # lower LR for fine-tuning; M4 tuning grid: lr {1e-4, 3e-4, 1e-3} x bs {32, 64, 128}
