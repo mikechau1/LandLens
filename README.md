@@ -83,6 +83,7 @@ uv run python scripts/train.py --config configs/resnet18.yaml -o seed=1 -o data.
 uv run python scripts/evaluate.py --config configs/resnet18.yaml -o seed=1 -o data.train_fraction=0.1   # val split
 uv run python scripts/run_ablation.py --dry-run                     # 36-run grid + 6 control runs, status and time estimate
 uv run python scripts/run_ablation.py -o train.device=cuda          # train + validate every unfinished run (resumable)
+uv run python scripts/aggregate_ablation.py                         # results/val/: ablation.csv, summary.csv, gains.csv, figures/
 ```
 
 Config notes:
