@@ -24,6 +24,8 @@ dependencies = [
 # Exactly one of `cpu` / `cu126` must be selected to get PyTorch.
 cpu = ["torch==2.7.1", "torchvision==0.22.1"]
 cu126 = ["torch==2.7.1", "torchvision==0.22.1"]
+# Web app (scripts/app.py).
+app = ["gradio==6.33.0", "huggingface-hub==2.7.0"]
 dev = [
     "ruff==0.12.0",            # keep identical to .pre-commit-config.yaml rev
     "pytest==8.4.1",
@@ -74,6 +76,8 @@ explicit = true
 line-length = 100
 target-version = "py312"
 src = ["src", "tests", "scripts"]
+extend-exclude = ["notebooks/kaggle"]  # kept exactly as they ran on Kaggle
+force-exclude = true  # also when pre-commit passes file names
 
 [tool.ruff.lint]
 select = [

@@ -1,0 +1,82 @@
+{
+  "run_id": "landlens-20261214-002536-6e3661",
+  "source_commit": "0e557492e7886944ba1fb636702385b34b9fc562-dirty",
+  "seed": 0,
+  "effective_config": {
+    "seed": 0,
+    "deterministic": true,
+    "model": {
+      "name": "smallcnn",
+      "pretrained": false,
+      "num_classes": 10,
+      "dropout": 0.3
+    },
+    "data": {
+      "dataset": "eurosat_rgb",
+      "root": "data",
+      "image_size": 64,
+      "split_ratios": [
+        0.7,
+        0.15,
+        0.15
+      ],
+      "split_seed": 42,
+      "train_fraction": 0.1,
+      "normalization": "train_stats",
+      "num_workers": 4
+    },
+    "augmentation": {
+      "enabled": true,
+      "hflip": true,
+      "vflip": true,
+      "rot90": true
+    },
+    "optimizer": {
+      "name": "adamw",
+      "lr": 0.001,
+      "weight_decay": 0.0001,
+      "momentum": 0.9,
+      "betas": [
+        0.9,
+        0.999
+      ]
+    },
+    "train": {
+      "epochs": 2,
+      "batch_size": 64,
+      "scheduler": "cosine",
+      "warmup_epochs": 0,
+      "label_smoothing": 0.0,
+      "device": "cuda",
+      "amp": true,
+      "early_stopping_patience": 5
+    },
+    "logging": {
+      "experiment": "vertex",
+      "tag": null,
+      "runs_dir": "runs",
+      "checkpoints_dir": "checkpoints",
+      "log_every_n_steps": 50
+    }
+  },
+  "checkpoint_sha256": "a8859ea0055915176a224552dbc02897fdc1c93de9dd6ff10801f1055b6b1de6",
+  "checkpoint": "training/best.pt",
+  "best_epoch": 2,
+  "dataset": {
+    "tiles": 27000,
+    "tiles_sha256": "f045c8fc0eed328e7a18a2cdf3dad3a5f6ecffad35396f32d621084c9c4d472d",
+    "manifest_sha256": "11952afe4100bd10be7ca5b25bb7dabff15106ec2d41b59100000d6c112befb2",
+    "train_indices_sha256": "7d2109f864650cef7bc134e41cf2ba90694cb1ac3f585fc5f03e754d96b532dd",
+    "split_seed": 42,
+    "archive_sha256": "fbb5da8b824a14c3af40f22a7e843f7e347a2426498d3154ad0abc676b87f4af"
+  },
+  "validation": {
+    "num_samples": 4050,
+    "accuracy": 0.7222222222222222,
+    "macro_f1": 0.7080067924746244,
+    "macro_precision": 0.7181933050748638,
+    "macro_recall": 0.7066444444444444,
+    "ece": 0.14327653043870867,
+    "nll": 0.8856903696292813
+  }
+}

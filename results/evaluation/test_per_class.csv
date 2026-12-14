@@ -1,0 +1,11 @@
+class,precision,recall,f1,support
+AnnualCrop,0.9911,0.9867,0.9889,450
+Forest,0.9978,1.0000,0.9989,450
+HerbaceousVegetation,0.9758,0.9844,0.9801,450
+Highway,0.9920,0.9893,0.9907,375
+Industrial,0.9947,0.9947,0.9947,375
+Pasture,0.9832,0.9733,0.9782,300
+PermanentCrop,0.9892,0.9813,0.9853,375
+Residential,0.9956,0.9978,0.9967,450
+River,0.9867,0.9867,0.9867,375
+SeaLake,0.9934,1.0000,0.9967,450

@@ -1,0 +1,13 @@
+# Builds the training image and pushes it to Artifact Registry.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --file=cloud/vertex_ai/Dockerfile
+      - --build-arg=SOURCE_COMMIT=${_COMMIT}
+      - --tag=${_IMAGE}
+      - .
+images: ["${_IMAGE}"]
+timeout: 1800s
+options:
+  logging: CLOUD_LOGGING_ONLY

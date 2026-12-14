@@ -13,6 +13,10 @@ mlruns/
 *.safetensors
 *.npz
 *.tfevents.*
+!/results/tensorboard/**/*.tfevents.*
+# Full-resolution originals over 1 MB; the .jpg copies are tracked
+/results/interpretability/gradcam_correct.png
+/results/interpretability/gradcam_errors.png
 *.zip
 *.tif
 *.tiff

@@ -1,0 +1,49 @@
+{
+  "split": "val",
+  "num_samples": 4050,
+  "temperature": 1.382516,
+  "temperature_rule": "minimise validation NLL of softmax(logits / T)",
+  "uncalibrated": {
+    "nll": 0.0353130481801135,
+    "ece_15_bins": 0.005517154683886502,
+    "accuracy": 0.9898765432098765,
+    "macro_f1": 0.9897460595937663
+  },
+  "calibrated": {
+    "nll": 0.03201257404974251,
+    "ece_15_bins": 0.0033471840133955776,
+    "accuracy": 0.9898765432098765,
+    "macro_f1": 0.9897460595937663
+  },
+  "val_predictions_sha256": "81c8b43f8607ef7f29c01d5cab74f727a7dced1e136656793519277d0c9d0829",
+  "checkpoint_sha256": "12d4540ae5f87afcdf37d554f4a782a0f91ba496fdd3358fa969bbd459eb5e5a",
+  "tau": 0.988838,
+  "tau_interval": [
+    0.988835947188819,
+    0.9888402046539937
+  ],
+  "tau_rule": [
+    "Use only the saved validation predictions.",
+    "Keep thresholds with flag rate <= 10%, unflagged accuracy >= 99% and flagged error rate >= 5 times the unflagged error rate.",
+    "Among those, maximise the number of validation errors flagged.",
+    "Break ties by flagging the fewest tiles.",
+    "All values between two neighbouring confidences flag the same tiles; use the midpoint, rounded to 6 decimals."
+  ],
+  "tau_reasoning": "404 of 4050 candidates meet all three targets. The most errors any of them flags is 39 of 41; the fewest tiles that achieve this is 335 of 4050.",
+  "unsure_rule": "flag when max(softmax(logits / temperature)) < tau",
+  "val_at_tau": {
+    "tau": 0.988838,
+    "flagged": 335,
+    "flag_rate": 0.08271604938271605,
+    "coverage": 0.917283950617284,
+    "errors_flagged": 39,
+    "errors_total": 41,
+    "unflagged_accuracy": 0.9994616419919247,
+    "unflagged_error_rate": 0.0005383580080753701,
+    "flagged_error_rate": 0.11641791044776119,
+    "error_enrichment": 216.2462686567164,
+    "meets_all_targets": true
+  },
+  "status": "FROZEN before the test evaluation",
+  "frozen_utc": "2026-12-13T10:15:46.907125+00:00"
+}

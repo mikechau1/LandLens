@@ -260,6 +260,8 @@ LandLens encodes this exact physical symmetry using the **dihedral group $D_4$**
 
 Although these three operations produce $2 \times 2 \times 4 = 16$ raw flag combinations, the group homomorphism maps exactly 2 combinations onto each of the 8 elements of $D_4$, yielding an **exact uniform distribution ($1/8$ each)** over all 8 symmetries (verified statistically in [tests/test_transforms.py](../../tests/test_transforms.py)).
 
+![The eight augmented versions of three training tiles](figures/03-augmentation-examples.png)
+
 ### `uint8` Exactness & Excluded Augmentations
 
 - **Lossless `uint8` execution:** All three $D_4$ transforms execute on `(3, 64, 64)` `uint8` `tv_tensors.Image` tensors immediately after `v2.ToImage()`, **before** optional bilinear `v2.Resize` and `v2.ToDtype(torch.float32, scale=True)`. Every $D_4$ operation is a pure pixel permutation—introducing zero interpolation blur, zero border padding, and zero floating-point rounding error.

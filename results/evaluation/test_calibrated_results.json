@@ -1,0 +1,60 @@
+{
+  "split": "test",
+  "num_samples": 4050,
+  "temperature": 1.382516,
+  "tau": 0.988838,
+  "note": "T and tau were chosen on validation and frozen before the test evaluation; nothing was fitted on test.",
+  "uncalibrated": {
+    "nll": 0.030443476834234103,
+    "ece_15_bins": 0.005474124928051939,
+    "accuracy": 0.9901234567901235,
+    "macro_f1": 0.9896677292934031
+  },
+  "calibrated": {
+    "nll": 0.028414936030278122,
+    "ece_15_bins": 0.004925760164576039,
+    "accuracy": 0.9901234567901235,
+    "macro_f1": 0.9896677292934031
+  },
+  "unsure_flag": {
+    "rule": "flag when max(softmax(logits / temperature)) < tau",
+    "flagged": 328,
+    "flag_rate": 0.08098765432098766,
+    "unflagged": 3722,
+    "unflagged_accuracy": 0.9997313272434175,
+    "flagged_error_rate": 0.11890243902439024,
+    "unflagged_error_rate": 0.00026867275658248256,
+    "error_rate_ratio": 442.55487804878044,
+    "error_rate_ratio_text": "442.6",
+    "errors_caught": 39,
+    "errors_total": 40
+  },
+  "targets": [
+    {
+      "target": "Calibrated test ECE <= 0.02",
+      "value": 0.004925760164576039,
+      "met": true
+    },
+    {
+      "target": "Flag rate <= 10%",
+      "value": 0.08098765432098766,
+      "met": true
+    },
+    {
+      "target": "Unflagged accuracy >= 99%",
+      "value": 0.9997313272434175,
+      "met": true
+    },
+    {
+      "target": "Flagged error rate >= 5x unflagged",
+      "value": 442.55487804878044,
+      "met": true
+    }
+  ],
+  "all_targets_met": true,
+  "frozen_utc": "2026-12-13T10:15:46.907125+00:00",
+  "test_evaluated_utc": "2026-12-13T10:23:35.628275+00:00",
+  "checkpoint_sha256": "12d4540ae5f87afcdf37d554f4a782a0f91ba496fdd3358fa969bbd459eb5e5a",
+  "test_sample_ids_sha256": "dbde8f402c7a022b6f3a507f6328a570552563bde0905a26dbde4aed5e4f2997",
+  "test_predictions_sha256": "936ce0c08c249c0a95a068ef9f2bbb86906a01074350cb1940404aad0b7677f0"
+}
