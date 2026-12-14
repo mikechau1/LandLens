@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LandLens evaluation dashboard</title>
+<style>
+body { margin: 0; font: 16px/1.5 system-ui, "Segoe UI", sans-serif; color: #222; background: #f6f7f9; }
+main, header div { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+header { background: #fff; border-bottom: 1px solid #ddd; padding: 20px 0 12px; }
+h1 { font-size: 26px; margin: 0 0 4px; }
+nav a { display: inline-block; margin-right: 16px; color: #1c5fa8; }
+section { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 18px 22px; margin: 22px 0; }
+h2 { font-size: 20px; margin: 0 0 4px; }
+h3 { font-size: 16px; margin: 24px 0 8px; }
+p { max-width: 75ch; }
+.tag { display: inline-block; font-size: 13px; font-weight: 600; border: 1px solid #999; border-radius: 4px; padding: 1px 8px; margin-left: 8px; vertical-align: 2px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 12px; margin: 16px 0; }
+.tiles div { border: 1px solid #ddd; border-radius: 6px; padding: 10px 14px; font-size: 14px; color: #555; }
+.tiles b { display: block; font-size: 26px; line-height: 1.25; color: #222; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 20px; align-items: start; }
+main .two > * { min-width: 0; }
+figure { margin: 16px 0; }
+figure.mid { max-width: 760px; }
+img { max-width: 100%; height: auto; }
+figcaption { font-size: 14px; color: #555; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; font-size: 14px; width: 100%; }
+th, td { text-align: left; padding: 5px 10px; border-bottom: 1px solid #e6e6e6; white-space: nowrap; }
+.n { text-align: right; font-variant-numeric: tabular-nums; }
+.best td { background: #eaf2fc; font-weight: 600; }
+</style>
+</head>
+<body>
+<header><div>
+<h1>LandLens evaluation dashboard</h1>
+<p>Land-use classification of EuroSAT satellite tiles into 10 classes. Click a figure to enlarge it.</p>
+<nav><a href="#final">Final model (test)</a><a href="#experiments">Experiments (validation)</a><a href="#errors">Errors and Grad-CAM</a><a href="#cloud">Cloud run (validation)</a><a href="#data">Data</a></nav>
+</div></header>
+<main>
+<section id="final">
+<h2>Final model <span class="tag">TEST split</span></h2>
+<p>ResNet-18 with ImageNet weights, augmentation on, all training data. It was scored once on 4,050 held-out tiles, after the model, temperature and threshold were frozen.</p>
+<div class="tiles">
+<div><b>99.01%</b>Accuracy</div>
+<div><b>0.9897</b>Macro F1</div>
+<div><b>0.9733</b>Lowest recall (Pasture)</div>
+<div><b>0.0049</b>Calibration error (ECE)</div>
+<div><b>40</b>Errors in 4,050 tiles</div>
+<div><b>39 of 40</b>Errors marked “Unsure”</div>
+</div>
+<h3>Results per class</h3>
+<div class="two">
+<figure><a href="evaluation/test_per_class.png"><img loading="lazy" src="evaluation/test_per_class.png" alt="Precision, recall and F1 per class on the test split"></a></figure>
+<div class="scroll"><table><thead><tr><th>Class</th><th class=n>Precision</th><th class=n>Recall</th><th class=n>F1</th><th class=n>Tiles</th></tr></thead><tbody>
+<tr><td>Annual crop</td><td class=n>0.991</td><td class=n>0.987</td><td class=n>0.989</td><td class=n>450</td></tr>
+<tr><td>Forest</td><td class=n>0.998</td><td class=n>1.000</td><td class=n>0.999</td><td class=n>450</td></tr>
+<tr><td>Herbaceous veg.</td><td class=n>0.976</td><td class=n>0.984</td><td class=n>0.980</td><td class=n>450</td></tr>
+<tr><td>Highway</td><td class=n>0.992</td><td class=n>0.989</td><td class=n>0.991</td><td class=n>375</td></tr>
+<tr><td>Industrial</td><td class=n>0.995</td><td class=n>0.995</td><td class=n>0.995</td><td class=n>375</td></tr>
+<tr><td>Pasture</td><td class=n>0.983</td><td class=n>0.973</td><td class=n>0.978</td><td class=n>300</td></tr>
+<tr><td>Permanent crop</td><td class=n>0.989</td><td class=n>0.981</td><td class=n>0.985</td><td class=n>375</td></tr>
+<tr><td>Residential</td><td class=n>0.996</td><td class=n>0.998</td><td class=n>0.997</td><td class=n>450</td></tr>
+<tr><td>River</td><td class=n>0.987</td><td class=n>0.987</td><td class=n>0.987</td><td class=n>375</td></tr>
+<tr><td>Sea/lake</td><td class=n>0.993</td><td class=n>1.000</td><td class=n>0.997</td><td class=n>450</td></tr>
+</tbody></table></div>
+</div>
+<figure class=mid><a href="evaluation/test_confusion_matrix.png"><img loading="lazy" src="evaluation/test_confusion_matrix.png" alt="Confusion matrix on the test split"></a><figcaption>Confusion matrix: rows are true classes, columns are predictions.</figcaption></figure>
+<h3>Confidence</h3>
+<div class="two">
+<figure><a href="evaluation/test_reliability.png"><img loading="lazy" src="evaluation/test_reliability.png" alt="Reliability before and after temperature scaling"></a><figcaption>Temperature scaling (T = 1.3825) makes a small improvement to a model that was already well calibrated.</figcaption></figure>
+<figure><a href="evaluation/risk_coverage.png"><img loading="lazy" src="evaluation/risk_coverage.png" alt="Error rate among accepted tiles against coverage"></a><figcaption>The “Unsure” threshold was chosen on the validation curve. On the test split it flagged 328 tiles (8.1%).</figcaption></figure>
+</div>
+</section>
+
+<section id="experiments">
+<h2>Experiments <span class="tag">VALIDATION split</span></h2>
+<p>20 runs with seed 0. Each setup was trained once, so small differences may be chance.</p>
+<figure><a href="evaluation/ablation.png"><img loading="lazy" src="evaluation/ablation.png" alt="Validation macro F1 by model, data size and augmentation"></a><figcaption>Pretraining helps most with little data. Augmentation helped in every comparison.</figcaption></figure>
+<figure><a href="evaluation/final_model_training.png"><img loading="lazy" src="evaluation/final_model_training.png" alt="Loss and macro F1 of the final model per epoch"></a></figure>
+<figure><a href="evaluation/learning_curves.png"><img loading="lazy" src="evaluation/learning_curves.png" alt="Validation macro F1 per epoch for the 18 ablation runs"></a></figure>
+<h3>All runs, best first</h3>
+<div class="scroll"><table><thead><tr><th>Model</th><th>Augmentation</th><th class=n>Data</th><th class=n>Learning rate</th><th class=n>Best epoch</th><th class=n>Accuracy</th><th class=n>Macro F1</th><th class=n>ECE</th></tr></thead><tbody>
+<tr class=best><td>ResNet-18, ImageNet</td><td>on</td><td class=n>100%</td><td class=n>0.0003</td><td class=n>30 of 30</td><td class=n>0.9899</td><td class=n>0.9897</td><td class=n>0.0055</td></tr>
+<tr><td>ResNet-18, ImageNet</td><td>on</td><td class=n>50%</td><td class=n>0.0003</td><td class=n>30 of 30</td><td class=n>0.9881</td><td class=n>0.9880</td><td class=n>0.0074</td></tr>
+<tr><td>ResNet-18, ImageNet</td><td>on</td><td class=n>100%</td><td class=n>0.0001</td><td class=n>13 of 18</td><td class=n>0.9879</td><td class=n>0.9875</td><td class=n>0.0051</td></tr>
+<tr><td>ResNet-18, ImageNet</td><td>off</td><td class=n>100%</td><td class=n>0.0003</td><td class=n>25 of 30</td><td class=n>0.9812</td><td class=n>0.9806</td><td class=n>0.0125</td></tr>
+<tr><td>SmallCNN, from scratch</td><td>on</td><td class=n>100%</td><td class=n>0.001</td><td class=n>30 of 30</td><td class=n>0.9807</td><td class=n>0.9805</td><td class=n>0.0078</td></tr>
+<tr><td>ResNet-18, from scratch</td><td>on</td><td class=n>100%</td><td class=n>0.0003</td><td class=n>28 of 30</td><td class=n>0.9800</td><td class=n>0.9794</td><td class=n>0.0048</td></tr>
+<tr><td>SmallCNN, from scratch</td><td>off</td><td class=n>100%</td><td class=n>0.001</td><td class=n>28 of 30</td><td class=n>0.9780</td><td class=n>0.9775</td><td class=n>0.0063</td></tr>
+<tr><td>SmallCNN, from scratch</td><td>on</td><td class=n>100%</td><td class=n>0.0003</td><td class=n>28 of 30</td><td class=n>0.9765</td><td class=n>0.9760</td><td class=n>0.0081</td></tr>
+<tr><td>ResNet-18, ImageNet</td><td>on</td><td class=n>10%</td><td class=n>0.0003</td><td class=n>28 of 30</td><td class=n>0.9741</td><td class=n>0.9736</td><td class=n>0.0112</td></tr>
+<tr><td>SmallCNN, from scratch</td><td>on</td><td class=n>50%</td><td class=n>0.001</td><td class=n>30 of 30</td><td class=n>0.9733</td><td class=n>0.9723</td><td class=n>0.0051</td></tr>
+<tr><td>ResNet-18, ImageNet</td><td>off</td><td class=n>50%</td><td class=n>0.0003</td><td class=n>6 of 11</td><td class=n>0.9721</td><td class=n>0.9711</td><td class=n>0.0104</td></tr>
+<tr><td>ResNet-18, from scratch</td><td>on</td><td class=n>50%</td><td class=n>0.0003</td><td class=n>29 of 30</td><td class=n>0.9701</td><td class=n>0.9693</td><td class=n>0.0082</td></tr>
+<tr><td>SmallCNN, from scratch</td><td>off</td><td class=n>50%</td><td class=n>0.001</td><td class=n>30 of 30</td><td class=n>0.9686</td><td class=n>0.9675</td><td class=n>0.0072</td></tr>
+<tr><td>ResNet-18, ImageNet</td><td>off</td><td class=n>10%</td><td class=n>0.0003</td><td class=n>6 of 11</td><td class=n>0.9627</td><td class=n>0.9618</td><td class=n>0.0125</td></tr>
+<tr><td>ResNet-18, from scratch</td><td>off</td><td class=n>50%</td><td class=n>0.0003</td><td class=n>29 of 30</td><td class=n>0.9284</td><td class=n>0.9273</td><td class=n>0.0422</td></tr>
+<tr><td>ResNet-18, from scratch</td><td>off</td><td class=n>100%</td><td class=n>0.0003</td><td class=n>8 of 13</td><td class=n>0.9257</td><td class=n>0.9248</td><td class=n>0.0156</td></tr>
+<tr><td>SmallCNN, from scratch</td><td>on</td><td class=n>10%</td><td class=n>0.001</td><td class=n>30 of 30</td><td class=n>0.8960</td><td class=n>0.8911</td><td class=n>0.0107</td></tr>
+<tr><td>SmallCNN, from scratch</td><td>off</td><td class=n>10%</td><td class=n>0.001</td><td class=n>27 of 30</td><td class=n>0.8901</td><td class=n>0.8857</td><td class=n>0.0122</td></tr>
+<tr><td>ResNet-18, from scratch</td><td>on</td><td class=n>10%</td><td class=n>0.0003</td><td class=n>28 of 30</td><td class=n>0.8889</td><td class=n>0.8846</td><td class=n>0.0282</td></tr>
+<tr><td>ResNet-18, from scratch</td><td>off</td><td class=n>10%</td><td class=n>0.0003</td><td class=n>5 of 10</td><td class=n>0.7393</td><td class=n>0.7365</td><td class=n>0.0369</td></tr>
+</tbody></table></div>
+<p>The highlighted run is the final model. ECE is shown before calibration.</p>
+<figure><a href="tensorboard/tensorboard_experiments.png"><img loading="lazy" src="tensorboard/tensorboard_experiments.png" alt="TensorBoard with two experiment runs"></a><figcaption>The final model and SmallCNN in TensorBoard. All logs are in <code>results/tensorboard</code>.</figcaption></figure>
+</section>
+
+<section id="errors">
+<h2>Errors and Grad-CAM <span class="tag">TEST split</span></h2>
+<p>Errors concentrate in classes that look alike, such as herbaceous vegetation and pasture. Full analysis: <a href="interpretability/REPORT.md">failure analysis report</a>.</p>
+<figure><a href="interpretability/misclassified_gallery.png"><img loading="lazy" src="interpretability/misclassified_gallery.png" alt="All 40 misclassified test tiles"></a></figure>
+<div class="two">
+<figure><a href="interpretability/per_class_errors.png"><img loading="lazy" src="interpretability/per_class_errors.png" alt="Errors per class"></a></figure>
+<figure><a href="interpretability/confusion_patterns.png"><img loading="lazy" src="interpretability/confusion_patterns.png" alt="Most frequent confusions"></a></figure>
+</div>
+<figure><a href="interpretability/gradcam_errors.jpg"><img loading="lazy" src="interpretability/gradcam_errors.jpg" alt="Grad-CAM heatmaps of the misclassified tiles"></a><figcaption>Grad-CAM shows which areas influenced a prediction. It does not prove how the model reasons.</figcaption></figure>
+</section>
+
+<section id="cloud">
+<h2>Vertex AI run <span class="tag">VALIDATION split, not the final model</span></h2>
+<p>A separate ResNet-18, trained later on a Tesla T4 to show that the cloud pipeline works. It was never scored on the test split and is not used in the app.</p>
+<div class="tiles">
+<div><b>99.04%</b>Validation accuracy</div>
+<div><b>0.9901</b>Validation macro F1</div>
+<div><b>20 of 25</b>Best epoch</div>
+<div><b>26 min</b>Whole pipeline</div>
+</div>
+<figure><a href="cloud/resnet18_training.png"><img loading="lazy" src="cloud/resnet18_training.png" alt="Loss and macro F1 of the Vertex AI run per epoch"></a></figure>
+<figure><a href="tensorboard/tensorboard_vertex_ai.png"><img loading="lazy" src="tensorboard/tensorboard_vertex_ai.png" alt="The Vertex AI runs in TensorBoard"></a></figure>
+</section>
+
+<section id="data">
+<h2>Data</h2>
+<p>27,000 tiles of 64×64 pixels: 18,900 for training, 4,050 for validation and 4,050 for testing, with the same class shares in each.</p>
+<div class="two">
+<figure><a href="../docs/crisp-dm/figures/02-class-distribution.png"><img loading="lazy" src="../docs/crisp-dm/figures/02-class-distribution.png" alt="Number of tiles per class"></a></figure>
+<figure><a href="../docs/crisp-dm/figures/02-sample-grid.png"><img loading="lazy" src="../docs/crisp-dm/figures/02-sample-grid.png" alt="Sample tiles of each class"></a></figure>
+</div>
+<figure><a href="../docs/crisp-dm/figures/03-augmentation-examples.png"><img loading="lazy" src="../docs/crisp-dm/figures/03-augmentation-examples.png" alt="The eight augmented versions of three training tiles"></a></figure>
+</section>
+</main>
+</body>
+</html>

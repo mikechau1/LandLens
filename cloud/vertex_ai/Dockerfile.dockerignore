@@ -1,0 +1,12 @@
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src
+!splits
+!configs
+!scripts/download_data.py
+!scripts/train.py
+!scripts/evaluate.py
+!cloud/vertex_ai/steps.py
+**/__pycache__

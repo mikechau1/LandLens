@@ -1,0 +1,7 @@
+# Your computer only: compiles and submits the pipeline. Kept out of pyproject.toml because these
+# packages need an older protobuf than the one locked there. The container does not use this file.
+kfp==2.18.3
+google-cloud-pipeline-components==2.23.1
+google-cloud-aiplatform==1.165.1
+pyyaml==6.0.2
+pytest==8.4.1

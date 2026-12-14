@@ -1,0 +1,12 @@
+# Gradio is installed by the Space itself (sdk_version in README.md).
+# Versions match pyproject.toml. The "+cpu" builds avoid several GB of unused GPU libraries.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.7.1+cpu
+torchvision==0.22.1+cpu
+numpy==2.2.6
+pandas==2.3.0
+pillow==11.2.1
+pyyaml==6.0.2
+matplotlib==3.10.3
+tensorboard==2.19.0
+huggingface-hub==2.7.0

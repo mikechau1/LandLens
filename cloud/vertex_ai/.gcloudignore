@@ -1,0 +1,20 @@
+# Upload only what the Dockerfile needs: no data, checkpoints, results or credentials.
+/*
+!/pyproject.toml
+!/uv.lock
+!/README.md
+!/src/
+!/splits/
+!/configs/
+!/scripts/
+/scripts/*
+!/scripts/download_data.py
+!/scripts/train.py
+!/scripts/evaluate.py
+!/cloud/
+/cloud/*
+!/cloud/vertex_ai/
+/cloud/vertex_ai/*
+!/cloud/vertex_ai/Dockerfile
+!/cloud/vertex_ai/steps.py
+__pycache__/

@@ -1,0 +1,43 @@
+# Full defaults. Must stay identical to landlens.config.Config() (enforced by tests).
+seed: 0
+deterministic: true
+model:
+  name: resnet18
+  pretrained: true
+  num_classes: 10
+  dropout: 0.0
+data:
+  dataset: eurosat_rgb
+  root: data
+  image_size: 64
+  split_ratios: [0.70, 0.15, 0.15]
+  split_seed: 42          # fixed split for ALL runs; run seed varies init/order/augmentation
+  train_fraction: 1.0     # stratified subset of the train split; 0.1 / 0.5 / 1.0 (nested, fixed by split_seed)
+  normalization: train_stats
+  num_workers: 4
+augmentation:
+  enabled: true
+  hflip: true
+  vflip: true
+  rot90: true
+optimizer:
+  name: adamw
+  lr: 1.0e-3
+  weight_decay: 1.0e-4
+  momentum: 0.9
+  betas: [0.9, 0.999]
+train:
+  epochs: 30
+  batch_size: 64
+  scheduler: cosine
+  warmup_epochs: 0
+  label_smoothing: 0.0
+  device: auto
+  amp: false
+  early_stopping_patience: null
+logging:
+  experiment: default
+  tag: null
+  runs_dir: runs
+  checkpoints_dir: checkpoints
+  log_every_n_steps: 50

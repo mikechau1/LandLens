@@ -1,0 +1,95 @@
+{
+  "checkpoint_sha256": "12d4540ae5f87afcdf37d554f4a782a0f91ba496fdd3358fa969bbd459eb5e5a",
+  "temperature": 1.382516,
+  "tau": 0.988838,
+  "test_tiles": 4050,
+  "test_errors": 40,
+  "errors_flagged_unsure": 39,
+  "errors_with_true_class_ranked_second": 35,
+  "median_confidence_errors": 0.7546319385848329,
+  "median_confidence_correct": 0.9997113749990272,
+  "similarity": [
+    {
+      "pair_set": "documented confusable pairs (5 of 45)",
+      "errors": 19,
+      "errors_total": 40,
+      "observed_share": 0.475,
+      "expected_share": 0.13055555555555556,
+      "val_errors": 20,
+      "val_errors_total": 41
+    },
+    {
+      "pair_set": "10 closest pairs by RGB histogram (10 of 45)",
+      "errors": 18,
+      "errors_total": 40,
+      "observed_share": 0.45,
+      "expected_share": 0.24444444444444446,
+      "val_errors": 23,
+      "val_errors_total": 41
+    },
+    {
+      "pair_set": "crop, pasture and herbaceous classes, post hoc (6 of 45)",
+      "errors": 23,
+      "errors_total": 40,
+      "observed_share": 0.575,
+      "expected_share": 0.23333333333333334,
+      "val_errors": 20,
+      "val_errors_total": 41
+    }
+  ],
+  "gradcam": {
+    "layer": "layer4",
+    "map_size": [
+      4,
+      4
+    ],
+    "comparison_layer": "layer3",
+    "comparison_map_size": [
+      8,
+      8
+    ],
+    "tiles_run_through_model": 60,
+    "max_logit_difference_from_saved": 1.71661376953125e-05,
+    "empty_maps": 0,
+    "center_bias": {
+      "layer4": {
+        "peak_in_central_quarter": 0.9666666666666667,
+        "center_to_border_mean_ratio": 1.5174282789230347
+      },
+      "layer3": {
+        "peak_in_central_quarter": 0.16666666666666666,
+        "center_to_border_mean_ratio": 0.9284804463386536
+      }
+    },
+    "center_bias_tiles_wrapped_by_half": {
+      "layer4": {
+        "peak_in_central_quarter": 0.8,
+        "center_to_border_mean_ratio": 1.4463331699371338
+      },
+      "layer3": {
+        "peak_in_central_quarter": 0.11666666666666667,
+        "center_to_border_mean_ratio": 0.7319729328155518
+      }
+    },
+    "weight_randomization": [
+      {
+        "randomized": "fc",
+        "median_correlation": 0.39955488865130373,
+        "maps_compared": 191,
+        "maps_total": 300
+      },
+      {
+        "randomized": "fc+layer4",
+        "median_correlation": -0.006628651084448085,
+        "maps_compared": 260,
+        "maps_total": 300
+      },
+      {
+        "randomized": "all layers",
+        "median_correlation": 0.04935098037076491,
+        "maps_compared": 240,
+        "maps_total": 300
+      }
+    ]
+  }
+}

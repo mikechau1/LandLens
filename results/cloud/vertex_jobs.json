@@ -1,0 +1,90 @@
+[
+  {
+    "run": "smallcnn-smoke",
+    "step": "prepare",
+    "state": "JOB_STATE_SUCCEEDED",
+    "machine_type": "e2-standard-4",
+    "gpu": null,
+    "gpu_count": 0,
+    "created_utc": "2026-12-14T00:26:03Z",
+    "started_utc": "2026-12-14T00:48:30Z",
+    "ended_utc": "2026-12-14T00:49:33Z"
+  },
+  {
+    "run": "smallcnn-smoke",
+    "step": "train",
+    "state": "JOB_STATE_SUCCEEDED",
+    "machine_type": "n1-standard-4",
+    "gpu": "NVIDIA_TESLA_T4",
+    "gpu_count": 1,
+    "created_utc": "2026-12-14T00:49:48Z",
+    "started_utc": "2026-12-14T01:02:19Z",
+    "ended_utc": "2026-12-14T01:04:56Z"
+  },
+  {
+    "run": "smallcnn-smoke",
+    "step": "evaluate",
+    "state": "JOB_STATE_SUCCEEDED",
+    "machine_type": "e2-standard-4",
+    "gpu": null,
+    "gpu_count": 0,
+    "created_utc": "2026-12-14T01:05:23Z",
+    "started_utc": "2026-12-14T01:05:45Z",
+    "ended_utc": "2026-12-14T01:09:53Z"
+  },
+  {
+    "run": "smallcnn-smoke",
+    "step": "export",
+    "state": "JOB_STATE_SUCCEEDED",
+    "machine_type": "e2-standard-4",
+    "gpu": null,
+    "gpu_count": 0,
+    "created_utc": "2026-12-14T01:09:59Z",
+    "started_utc": "2026-12-14T01:10:59Z",
+    "ended_utc": "2026-12-14T01:11:12Z"
+  },
+  {
+    "run": "resnet18-full",
+    "step": "prepare",
+    "state": "JOB_STATE_SUCCEEDED",
+    "machine_type": "e2-standard-4",
+    "gpu": null,
+    "gpu_count": 0,
+    "created_utc": "2026-12-14T01:26:16Z",
+    "started_utc": "2026-12-14T01:26:31Z",
+    "ended_utc": "2026-12-14T01:27:50Z"
+  },
+  {
+    "run": "resnet18-full",
+    "step": "train",
+    "state": "JOB_STATE_SUCCEEDED",
+    "machine_type": "n1-standard-4",
+    "gpu": "NVIDIA_TESLA_T4",
+    "gpu_count": 1,
+    "created_utc": "2026-12-14T01:27:59Z",
+    "started_utc": "2026-12-14T01:32:02Z",
+    "ended_utc": "2026-12-14T01:46:13Z"
+  },
+  {
+    "run": "resnet18-full",
+    "step": "evaluate",
+    "state": "JOB_STATE_SUCCEEDED",
+    "machine_type": "e2-standard-4",
+    "gpu": null,
+    "gpu_count": 0,
+    "created_utc": "2026-12-14T01:46:36Z",
+    "started_utc": "2026-12-14T01:46:52Z",
+    "ended_utc": "2026-12-14T01:50:18Z"
+  },
+  {
+    "run": "resnet18-full",
+    "step": "export",
+    "state": "JOB_STATE_SUCCEEDED",
+    "machine_type": "e2-standard-4",
+    "gpu": null,
+    "gpu_count": 0,
+    "created_utc": "2026-12-14T01:50:22Z",
+    "started_utc": "2026-12-14T01:51:42Z",
+    "ended_utc": "2026-12-14T01:51:47Z"
+  }
+]

@@ -1,0 +1,11 @@
+_base_: smallcnn.yaml
+data:
+  num_workers: 0
+train:
+  epochs: 1
+  batch_size: 16
+  scheduler: none
+  device: cpu
+logging:
+  experiment: smoke
+  log_every_n_steps: 1
